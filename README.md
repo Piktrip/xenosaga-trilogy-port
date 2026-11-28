@@ -20,8 +20,10 @@ This is a personal project, several weeks of work done with AI, made so
 someone close to me could experience these games. I'm sharing my progress
 for others to enjoy; it isn't meant to replace any other porting effort.
 
-- **Use it freely.** You're welcome to use this project or its code for
-  anything, as long as you credit this project.
+- **Use it freely.** This project's code is free software under the
+  [GPL-3.0](LICENSE): use it, change it and share it, as long as you credit
+  this project and keep what you build on it open source under the same
+  licence (see [License](#license)).
 - **Issues welcome.** Report problems on the Issues page and I'll keep working
   on them until I'm happy with the result.
 - **Windows** is planned for later, but feel free to try a Windows port
@@ -138,6 +140,8 @@ empty in both ports (the 8 MB card 1 holds every episode's saves).
   this for every release build. Keep add-on packs off GitHub.
 - **GitHub limits:** repository files stay far below 100 MB (no Git LFS used);
   the AppImage (about 100 MB) is well under the 2 GB release-asset limit.
+- **This project's licence.** The code written for this project is GPL-3.0
+  (see [License](#license)).
 - **Code licences.** The game code comes from the OpokXeno decompilations,
   which have no licence file as of this writing: their code remains their
   authors', and this project credits them above. Bundled third-party software
@@ -247,6 +251,23 @@ THIRD-PARTY.md   bundled software and licences
 ```
 
 The launcher's font is Noto Sans (SIL Open Font License).
+
+## License
+
+The code written for this project (the launcher, the scripts, the AppImage
+files) is free software: you can redistribute it and/or modify it under the
+terms of the **GNU General Public License, version 3 or (at your option) any
+later version**. See [LICENSE](LICENSE). Copyright (C) 2026 xenosagaport.
+
+Not covered by this licence:
+
+- The decompiled game code in the Episode I/II ports comes from the OpokXeno
+  decompilations, which have no licence file of their own; it remains its
+  authors'. Only the PC port's own additions on top of it are GPL-3.0 (see
+  [xenosaga-ep1-port](https://github.com/xenosagaport/xenosaga-ep1-port)).
+- Bundled third-party software and fonts keep their own licences
+  ([THIRD-PARTY.md](THIRD-PARTY.md)).
+- Xenosaga itself, its game data and its trademarks belong to their owners.
 
 ## Thanks to the decompilation contributors
 
