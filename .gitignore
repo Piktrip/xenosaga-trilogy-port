@@ -1,0 +1,9 @@
+# game ports (worktrees of their own repositories; see games.conf)
+/games/
+# build output
+/build/
+/dist/
+# never commit disc images or files from them
+*.iso
+*.ISO
+*.bin
