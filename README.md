@@ -11,6 +11,28 @@ PlayStation 2, with one launcher and one AppImage for the whole trilogy.
 > **Bring your own discs.** No game data is included. You need your own legally
 > obtained NTSC-U (USA) discs, as `.iso` images.
 
+## A note from the author
+
+A huge thanks to **[OpokXeno](https://github.com/OpokXeno)**: without their
+decompilations this would not be possible.
+
+This is a personal project, several weeks of work done with AI, made so
+someone close to me could experience these games. I'm sharing my progress
+for others to enjoy; it isn't meant to replace any other porting effort.
+
+- **Use it freely.** You're welcome to use this project or its code for
+  anything, as long as you credit this project.
+- **Issues welcome.** Report problems on the Issues page and I'll keep working
+  on them until I'm happy with the result.
+- **Windows** is planned for later, but feel free to try a Windows port
+  yourself with what's here.
+- **Episode II** reached a playable state thanks to the work on Episode I,
+  though it still has several known issues.
+
+Highlights: difficulty options, an Event Theatre to rewatch cutscenes, support
+for custom (e.g. upscaled) movies, and, in Episode I, speed options and the
+ability to mash through battle animations, which make it much smoother to play.
+
 | Game | Status | Discs |
 |---|---|---|
 | Xenosaga Episode I: Der Wille zur Macht | playable | 1 (SLUS-20469) |
