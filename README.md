@@ -247,3 +247,42 @@ THIRD-PARTY.md   bundled software and licences
 ```
 
 The launcher's font is Noto Sans (SIL Open Font License).
+
+## Thanks to the decompilation contributors
+
+These ports exist because of the people who decompiled the games. Thank you to
+everyone who has contributed to the OpokXeno decompilations (from each
+repository's GitHub contributor list):
+
+- **[xsg-i-decomp](https://github.com/OpokXeno/xsg-i-decomp)** (Episode I):
+  [OpokXeno](https://github.com/OpokXeno),
+  [LinuxJessi](https://github.com/LinuxJessi),
+  [mpetereit](https://github.com/mpetereit),
+  [derwetterfrosch](https://github.com/derwetterfrosch),
+  [TreeThugga](https://github.com/TreeThugga),
+  [ZakyPew](https://github.com/ZakyPew)
+- **[xsg-ii-decomp](https://github.com/OpokXeno/xsg-ii-decomp)** (Episode II):
+  [mpetereit](https://github.com/mpetereit),
+  [LinuxJessi](https://github.com/LinuxJessi),
+  [OpokXeno](https://github.com/OpokXeno),
+  [jessicaboggia](https://github.com/jessicaboggia),
+  [derwetterfrosch](https://github.com/derwetterfrosch)
+- **[xsg-iii-decomp](https://github.com/OpokXeno/xsg-iii-decomp)** (Episode III, in progress):
+  [mpetereit](https://github.com/mpetereit),
+  [OpokXeno](https://github.com/OpokXeno)
+
+The decompilations, and so these ports, also rely on these projects, which all
+three decompilations thank:
+[splat](https://github.com/ethteck/splat),
+[spimdisasm](https://github.com/Decompollaborate/spimdisasm),
+[Rabbitizer](https://github.com/Decompollaborate/rabbitizer),
+[m2c](https://github.com/matt-kempster/m2c),
+[decomp-permuter](https://github.com/simonlindholm/decomp-permuter),
+[ps2dev/binutils-gdb](https://github.com/ps2dev/binutils-gdb),
+[SSXModding/ps2-ee-toolchain](https://github.com/SSXModding/ps2-ee-toolchain),
+[decomp.me's compiler collection](https://github.com/decompme/compilers) and
+[PCSX2](https://github.com/PCSX2/pcsx2) (also the reference for the HD texture
+pack format these ports read).
+
+If you contributed and are missing here, or would rather not be listed, please
+open an issue.
