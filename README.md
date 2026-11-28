@@ -29,9 +29,11 @@ for others to enjoy; it isn't meant to replace any other porting effort.
 - **Episode II** reached a playable state thanks to the work on Episode I,
   though it still has several known issues.
 
-Highlights: difficulty options, an Event Theatre to rewatch cutscenes, support
-for custom (e.g. upscaled) movies, and, in Episode I, speed options and the
-ability to mash through battle animations, which make it much smoother to play.
+Highlights: native widescreen (16:9, showing more of the scene rather than
+stretching it), difficulty options, an Event Theatre to rewatch cutscenes,
+support for custom (e.g. upscaled) movies, and, in Episode I, speed options and
+the ability to mash through battle animations, which make it much smoother to
+play.
 
 | Game | Status | Discs |
 |---|---|---|
