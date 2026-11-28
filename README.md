@@ -1,7 +1,15 @@
-# Xenosaga Trilogy — PC ports (Linux)
+# Xenosaga Trilogy Port
 
-One launcher and one AppImage for native Linux ports of the Xenosaga games,
-built from the OpokXeno matching decompilations:
+**Xenosaga Trilogy Port** is a native Linux port of the Xenosaga games for the
+PlayStation 2, with one launcher and one AppImage for the whole trilogy.
+
+> **Built with AI.** The port, the launcher and the tools in this project were
+> written with AI assistance (Claude, by Anthropic, through Claude Code), on top
+> of the [OpokXeno](https://github.com/OpokXeno) decompilations, which are
+> themselves developed with AI assistance.
+>
+> **Bring your own discs.** No game data is included. You need your own legally
+> obtained NTSC-U (USA) discs, as `.iso` images.
 
 | Game | Status | Discs |
 |---|---|---|
@@ -9,11 +17,20 @@ built from the OpokXeno matching decompilations:
 | Xenosaga Episode II: Jenseits von Gut und Böse | playable, in testing | 2 (SLUS-20892, SLUS-21133) |
 | Xenosaga Episode III: Also sprach Zarathustra | coming soon | 2 (SLUS-21389, SLUS-21417) |
 
-**No game data is included.** You need your own NTSC-U (USA) discs, as `.iso`
-images. Even the few pieces of the original programs the ports need (VU
-microcode) are read from your disc when a game starts, and checked against
-hashes; the release is checked for game bytes before it is published (see
+Even the few pieces of the original programs the ports need (VU microcode) are
+read from your disc when a game starts, and checked against hashes; every
+release is checked for game bytes before it is published (see
 [No game data](#no-game-data)).
+
+### Credits
+
+- The games' code comes from the matching decompilations by OpokXeno:
+  [xsg-i-decomp](https://github.com/OpokXeno/xsg-i-decomp) (Episode I),
+  [xsg-ii-decomp](https://github.com/OpokXeno/xsg-ii-decomp) (Episode II),
+  [xsg-iii-decomp](https://github.com/OpokXeno/xsg-iii-decomp) (Episode III, in progress).
+- Third-party software in the AppImage: [THIRD-PARTY.md](THIRD-PARTY.md).
+- Xenosaga is a trademark of Bandai Namco Entertainment. This project is not
+  affiliated with or endorsed by Bandai Namco or Monolith Soft.
 
 ## Playing
 
@@ -36,17 +53,38 @@ the launcher tells you when it is missing).
 
 ### What you supply
 
-| What | Where | Needed? |
-|---|---|---|
-| Your disc images (`.iso`, NTSC-U) | anywhere; chosen in the launcher | yes |
-| HD texture packs (PCSX2 format) | `mods/ep1/Replacements/textures/`, `mods/ep2/Replacements/textures/` | optional |
-| Upscaled 16:9 movies | `mods/ep1/Replacements/movies/`, `mods/ep2/Replacements/movies/` | optional |
-| HD font sheets | `mods/<ep>/Replacements/textures/pc-port/` | optional |
-| Event Theatre preview pictures (`theatre.pak`) | `mods/ep1/theatre.pak` | optional |
+| What | Needed? |
+|---|---|
+| Your disc images (`.iso`, NTSC-U), chosen in the launcher | yes |
+| HD texture packs, upscaled movies, HD fonts, Event Theatre previews | optional add-ons |
 
-The optional parts are separate "For the HD experience" downloads, made from
-the game and therefore never part of the AppImage. `mods/` sits next to the
-AppImage; each game has its own folder.
+### Add-ons (HD textures, movies, music, screens)
+
+Optional packs made from the game are never part of this repository or its
+releases. If you have them as `.zip` or `.7z`: launcher → **Add-ons** →
+*Install an add-on pack*, or drop the file on the launcher window, or pass it
+to the AppImage. The launcher reads the archive, shows what it found (HD
+textures, movies, music and sound, title/UI screens, Event Theatre data) and
+which game it is for, and asks *"Install these into Episode I's mods folder?"*
+before writing anything.
+
+- Recognised layouts: `mods/<ep>/Replacements/<kind>/…`,
+  `mods/Replacements/<kind>/…`, `<kind>/…` (kind = textures, movies, music,
+  screens, theatre), PCSX2 texture packs (`SLUS-xxxxx/replacements/…`, e.g. the
+  community Xenosaga II/III packs, installable straight from their `.7z`), and
+  `theatre.pak`. An optional `xenosaga-addon.ini` (`game=ep1|ep2|ep3`,
+  `name=`, `id=`) names the pack and its game.
+- Only media files are unpacked (images, video, audio, `.txt`, `.pak`);
+  programs, scripts, links and paths that point outside the mods folder are
+  left out. It checks the free space first and shows progress.
+- Files you already have are kept unless you choose *Replace*; replaced files
+  are kept in `mods/<ep>/addons/<pack>.backup/`.
+- To remove a pack: Add-ons → select it → Remove. The list of what each pack
+  installed is `mods/<ep>/addons/<pack>.files`.
+- The reader is `bsdtar` from libarchive (BSD-2-Clause), bundled in the AppImage.
+
+`mods/` sits next to the AppImage; each game has its own folder
+(`mods/ep1`, `mods/ep2`).
 
 ### Saves and settings
 
@@ -64,6 +102,26 @@ first start the launcher takes over `launcher.ini`, moves `autosave/` to
 `mods/Replacements` to `mods/ep1/`, and leaves links at the old places, so
 the older AppImage still works. Nothing is deleted. Memory card slot 2 is
 empty in both ports (the 8 MB card 1 holds every episode's saves).
+
+## Legal / what you need
+
+- **Your own discs.** The port runs only from images of discs you own
+  (NTSC-U: SLUS-20469; SLUS-20892 + SLUS-21133). Nothing here helps you get
+  game files, and no BIOS is needed or included.
+- **No game data in this repository or its releases:** no game executables,
+  disc images, game assets, screenshots or files derived from them (HD packs,
+  upscaled movies, preview pictures). `scripts/check_no_game_data.sh` enforces
+  this for every release build. Keep add-on packs off GitHub.
+- **GitHub limits:** repository files stay far below 100 MB (no Git LFS used);
+  the AppImage (about 100 MB) is well under the 2 GB release-asset limit.
+- **Code licences.** The game code comes from the OpokXeno decompilations,
+  which have no licence file as of this writing: their code remains their
+  authors', and this project credits them above. Bundled third-party software
+  keeps its own licence ([THIRD-PARTY.md](THIRD-PARTY.md)); FFmpeg is GPL-3.0,
+  so its source is offered with each release.
+- **Trademarks.** Xenosaga is a trademark of Bandai Namco Entertainment; this
+  is an unofficial fan project, not affiliated with or endorsed by Bandai
+  Namco or Monolith Soft.
 
 ## Building
 
@@ -107,8 +165,9 @@ for your own machines only. Never publish a `-personal` AppImage.
 
 ## Releasing on GitHub
 
-1. Create an empty repository on GitHub (for example `xenosaga-pc`), then:
-   `git remote add origin git@github.com:<you>/xenosaga-pc.git` and
+1. Create an empty repository on GitHub named `xenosaga-trilogy-port`, with
+   the description and topics from [docs/github-description.md](docs/github-description.md), then:
+   `git remote add origin git@github.com:<you>/xenosaga-trilogy-port.git` and
    `git push -u origin main`.
 2. Bump `VERSION`, commit, run `scripts/update.sh`, and tag the commit:
    `git tag v0.1.0 && git push --tags`.
@@ -117,6 +176,11 @@ for your own machines only. Never publish a `-personal` AppImage.
    `gh release create v0.1.0 dist/Xenosaga-Trilogy-*-x86_64.AppImage --notes "..."`.
 4. Upload only release AppImages (not `-personal`), and keep the HD downloads
    (textures, movies, previews) out of the repository and its releases.
+5. FFmpeg in the AppImage is GPL-3.0: add a link to the source of the bundled
+   version to the release notes (the version is in
+   `usr/share/doc/xenosaga-pc/THIRD-PARTY-BUNDLED.txt`; Arch keeps its sources at
+   https://gitlab.archlinux.org/archlinux/packaging/packages/ffmpeg, upstream
+   tarballs at https://ffmpeg.org/releases/), or attach that tarball.
 
 There is no GitHub Actions build: the ports need the games' matching PS2 builds,
 which come from your discs, so a release is built on your machine.
@@ -148,14 +212,14 @@ decompilation repositories publish.
 ## Layout
 
 ```
-launcher/        the launcher (C + SDL2, 32-bit like the games)
+launcher/        the launcher (C + SDL2, 32-bit like the games); addons.c: add-on installer
 appimage/AppRun  the AppImage entry point
 scripts/         update.sh, make_appimage.sh, check_no_game_data.{sh,py}, find_runs.c
 games.conf       which repository/branch each game comes from
 games/           the game worktrees (not tracked here)
 VERSION          release version
+docs/            GitHub description texts
+THIRD-PARTY.md   bundled software and licences
 ```
 
-Xenosaga is a trademark of Bandai Namco Entertainment. This project is not
-affiliated with or endorsed by Bandai Namco or Monolith Soft. The launcher's
-font is Noto Sans (SIL Open Font License).
+The launcher's font is Noto Sans (SIL Open Font License).

@@ -63,11 +63,12 @@ copy_deps "$APPDIR/lib32" "$DRIVER" "${files[@]}"
 for l in "${SDL_EXTRA[@]}"; do [ -e "/usr/lib32/$l" ] && cp -Ln "/usr/lib32/$l" "$APPDIR/lib32/" 2>/dev/null || true; done
 cp -L /usr/lib32/ld-linux.so.2 "$APPDIR/lib32/ld-linux.so.2"
 
-# ---- ffmpeg / ffprobe (64-bit, own glibc and loader) ----
-cp /usr/bin/ffmpeg /usr/bin/ffprobe "$APPDIR/lib64/"
-copy_deps "$APPDIR/lib64" '^(libGL|libGLX|libEGL|libvulkan|libnvidia|libcuda|libOpenCL)' /usr/bin/ffmpeg /usr/bin/ffprobe
+# ---- ffmpeg / ffprobe (movie conversion) and bsdtar (libarchive: add-on
+# packs, .zip and .7z), 64-bit with their own glibc and loader ----
+cp /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/bsdtar "$APPDIR/lib64/"
+copy_deps "$APPDIR/lib64" '^(libGL|libGLX|libEGL|libvulkan|libnvidia|libcuda|libOpenCL)' /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/bsdtar
 cp -L /usr/lib64/ld-linux-x86-64.so.2 "$APPDIR/lib64/ld-linux-x86-64.so.2"
-for t in ffmpeg ffprobe; do
+for t in ffmpeg ffprobe bsdtar; do
     cat > "$APPDIR/usr/libexec/xenosaga-pc/$t" <<EOS
 #!/bin/sh
 d="\$(dirname "\$(readlink -f "\$0")")/../../../lib64"
@@ -80,6 +81,33 @@ done
 cp games/ep1/pc/data/theatre_names.txt "$APPDIR/usr/share/xenosaga-pc/"
 [ -n "$PERSONAL" ] && cp games/ep1/pc/data/theatre.pak "$APPDIR/usr/share/xenosaga-pc/"
 cp /usr/share/licenses/noto-fonts/LICENSE "$APPDIR/usr/share/doc/xenosaga-pc/NotoSans-LICENSE.txt" 2>/dev/null || true
+cp /usr/share/licenses/libarchive/BSD-2-Clause.txt "$APPDIR/usr/share/doc/xenosaga-pc/libarchive-LICENSE.txt" 2>/dev/null || true
+cp THIRD-PARTY.md "$APPDIR/usr/share/doc/xenosaga-pc/"
+# every bundled binary with the distribution package it came from, its version
+# and licence; the licence texts those packages use
+if command -v pacman >/dev/null 2>&1; then
+    {
+        echo "Bundled third-party files (built $(date -u +%Y-%m-%d) on Arch Linux; sources: https://archlinux.org/packages/)"
+        echo
+        for f in "$APPDIR"/lib32/* "$APPDIR"/lib64/*; do
+            b="$(basename "$f")"
+            if [[ "$f" == */lib64/* ]]; then
+                src="$(command -v "$b" 2>/dev/null || find /usr/lib -maxdepth 2 -name "$b" -print -quit 2>/dev/null || true)"
+            else
+                src="$(find /usr/lib32 -maxdepth 2 -name "$b" -print -quit 2>/dev/null || true)"
+            fi
+            pkg="$( { [ -n "$src" ] && pacman -Qoq "$src" 2>/dev/null; } | head -n 1 || true)"
+            if [ -z "$pkg" ]; then echo "$b: (package not found)"; continue; fi
+            ver="$(pacman -Q "$pkg" | cut -d' ' -f2)"
+            lic="$(LC_ALL=C pacman -Qi "$pkg" | sed -n 's/^Licenses *: //p' | tr -s ' ')"
+            echo "$b: $pkg $ver ($lic)"
+        done | sort -t: -k2 | uniq
+    } > "$APPDIR/usr/share/doc/xenosaga-pc/THIRD-PARTY-BUNDLED.txt"
+fi
+mkdir -p "$APPDIR/usr/share/doc/xenosaga-pc/licenses"
+for l in GPL-2.0-only GPL-2.0-or-later GPL-3.0-only GPL-3.0-or-later LGPL-2.1-only LGPL-2.1-or-later LGPL-3.0-only LGPL-3.0-or-later; do
+    cp "/usr/share/licenses/spdx/$l.txt" "$APPDIR/usr/share/doc/xenosaga-pc/licenses/" 2>/dev/null || true
+done
 cp README.md "$APPDIR/usr/share/doc/xenosaga-pc/"
 {
     echo "xenosaga-pc $VER"

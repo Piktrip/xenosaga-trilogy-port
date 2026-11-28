@@ -36,6 +36,7 @@
 #endif
 
 #include "launcher.h"
+#include "addons.h"
 #include "font_atlas.h"
 
 #define VW 1280
@@ -449,6 +450,7 @@ static void background(void)
 
 enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_START, A_QUIT };
 static int using_pad;           /* last input came from a gamepad: show its buttons */
+static char dropped_file[LP_PATH];  /* a file dropped on the window (add-on pack) */
 
 typedef struct Hit { SDL_FRect r; int row; } Hit;
 static Hit hits[64];
@@ -543,6 +545,12 @@ static int poll_action(int timeout)
             switch (e.type) {
             case SDL_QUIT:
                 return A_QUIT;
+            case SDL_DROPFILE:
+                if (e.drop.file) {
+                    snprintf(dropped_file, sizeof(dropped_file), "%s", e.drop.file);
+                    SDL_free(e.drop.file);
+                }
+                return A_NONE;
             case SDL_CONTROLLERDEVICEADDED:
                 open_pad(e.cdevice.which);
                 break;
@@ -827,13 +835,24 @@ static void scan_discs(void)
 }
 
 /* The file browser; returns 1 with path set when an .iso was picked. */
+static int browse_archives;     /* the browser picks an add-on (.zip/.7z) instead of a disc */
+static char last_addon_dir[LP_PATH];
+
 static int browse(char *path, size_t size)
 {
     char dir[LP_PATH], err[160] = "";
     LpDirEnt *ents = NULL;
     int n = 0, sel = 0, top = 0, places = 0;
 
-    if (G.disc[disc_slot][0]) {
+    if (browse_archives) {
+        if (last_addon_dir[0] && lp_isdir(last_addon_dir))
+            snprintf(dir, sizeof(dir), "%s", last_addon_dir);
+        else {
+            snprintf(dir, sizeof(dir), "%s%cDownloads", lp_home(), LP_SEP);
+            if (!lp_isdir(dir))
+                snprintf(dir, sizeof(dir), "%s", lp_home());
+        }
+    } else if (G.disc[disc_slot][0]) {
         snprintf(dir, sizeof(dir), "%s", G.disc[disc_slot]);
         if (strrchr(dir, LP_SEP))
             *strrchr(dir, LP_SEP) = 0;
@@ -857,7 +876,7 @@ reload:
         snprintf(ents[k].name, sizeof(ents[k].name), "..");
         ents[k++].is_dir = 2;
         for (int i = 0; i < m; i++)
-            if (all[i].is_dir || has_iso_ext(all[i].name))
+            if (all[i].is_dir || (browse_archives ? addon_is_archive(all[i].name) : has_iso_ext(all[i].name)))
                 ents[k++] = all[i];
         free(all);
         n = k;
@@ -870,7 +889,8 @@ reload:
 
         background();
         nhits = 0;
-        header(GI.discs > 1 ? (disc_slot ? "Choose your disc 2 image" : "Choose your disc 1 image") : "Choose your disc image");
+        header(browse_archives ? "Choose an add-on pack (.zip or .7z)"
+               : GI.discs > 1 ? (disc_slot ? "Choose your disc 2 image" : "Choose your disc 1 image") : "Choose your disc image");
         text(72, 160, 22, 0, C_DIM, LEFT, places ? "Places" : dir);
         if (sel < top)
             top = sel;
@@ -892,7 +912,9 @@ reload:
         if (n == 0)
             text(84, 204, 24, 0, C_FAINT, LEFT, "(nothing here)");
         text_wrap(920, 200, 300, 20, C_DIM,
-                  "Pick the .iso of your own Xenosaga Episode I (USA) disc. Folders and .iso files are shown.");
+                  browse_archives ? "Pick an add-on pack: HD textures, movies, music or screens in a .zip or .7z. "
+                                    "Folders, .zip and .7z files are shown."
+                                  : "Pick the .iso of your own disc. Folders and .iso files are shown.");
         if (!places) {
             fill(920, 330, 300, 46, sel == n ? (Col){ 40, 70, 120, 200 } : (Col){ 30, 38, 60, 255 });
             text(1070, 340, 22, 0, C_TEXT, CENTER, "Places\xe2\x80\xa6");
@@ -971,6 +993,12 @@ reload:
                 if (ents[sel].is_dir) {
                     snprintf(dir, sizeof(dir), "%s", p);
                     goto reload;
+                }
+                if (browse_archives) {
+                    snprintf(path, size, "%s", p);
+                    snprintf(last_addon_dir, sizeof(last_addon_dir), "%s", dir);
+                    free(ents);
+                    return 1;
                 }
                 if (disc_ok(p, err, sizeof(err))) {
                     snprintf(path, size, "%s", p);
@@ -1189,8 +1217,8 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
-#define ROW_STEP 50
+enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_ADDONS, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
+#define ROW_STEP 45
 
 static const char *scale_tag(int k)
 {
@@ -1293,6 +1321,9 @@ static const char *row_help(int r)
                  disc_err[k]);
         return h;
     }
+    case R_ADDONS:
+        return "Install HD textures, upscaled movies, music or title screens from a .zip or .7z pack, or remove "
+               "one. Dropping a pack on this window works too.";
     case R_LAUNCH:
         if (disc_err[0][0])
             return GI.discs > 1 ? "Choose the disc 1 image first." : "Choose the disc image first.";
@@ -1313,14 +1344,14 @@ static void value_row(int r, int sel, float y, const char *label, const char *va
     if (is_disc && disc_err[r == R_DISC2][0] && enabled)
         vc = r == R_DISC2 ? C_WARN : C_BAD;
     if (r == sel) {
-        fill(64, y - 6, 800, 46, (Col){ 40, 70, 120, 200 });
-        fill(64, y - 6, 5, 46, C_ACCENT);
+        fill(64, y - 6, 800, 42, (Col){ 40, 70, 120, 200 });
+        fill(64, y - 6, 5, 42, C_ACCENT);
     }
     text(90, y, 24, r == sel, lc, LEFT, label);
     if (value) {
         char fit[256];
         float w, room = vx - 28 - 110 - text_w(label, 24, 1);
-        int arrows = enabled && !is_disc;
+        int arrows = enabled && !is_disc && r != R_ADDONS;
 
         snprintf(fit, sizeof(fit), "%s", value);
         while (strlen(fit) > 4 && text_w(fit, 23, 0) > room)        /* too long: cut, end with ... */
@@ -1332,7 +1363,7 @@ static void value_row(int r, int sel, float y, const char *label, const char *va
             tri(vx - 4, y + 17, 13, 1, r == sel ? C_ACCENT : C_FAINT);
         }
     }
-    hit(64, y - 6, 800, 46, r);
+    hit(64, y - 6, 800, 42, r);
 }
 
 /* The game picker: one card per episode; Episode III says "Coming soon". */
@@ -1357,6 +1388,9 @@ static void game_cards(int sel, float y)
         hit(x, y, w, 64, 100 + i);
     }
 }
+
+static void addons_screen(void);
+static void install_addon(const char *archive);
 
 static int clamp_scale(int s) { return s < 1 ? 1 : s > 6 ? 6 : s; }
 
@@ -1397,7 +1431,7 @@ static int options(void)
         sel = R_DISC1;
     for (;;) {
         char v[160], err[200];
-        float y = 238;
+        float y = 228;
 
         if (setup_state == 1) {
             ConvStatus s;
@@ -1412,7 +1446,7 @@ static int options(void)
         background();
         nhits = 0;
         header("PC port  \xc2\xb7  settings");
-        game_cards(sel, 146);
+        game_cards(sel, 140);
         value_row(R_RENDERER, sel, y, "Renderer", G.gl ? "OpenGL (graphics card)" : "Software (processor)", 1);
         y += ROW_STEP;
         value_row(R_DISPLAY, sel, y, "Display", set.fullscreen ? "Fullscreen" : "Window", 1);
@@ -1424,6 +1458,8 @@ static int options(void)
         value_row(R_SCALE, sel, y, "Internal resolution", v, G.gl);
         y += ROW_STEP;
         value_row(R_PAD, sel, y, "Controller", pad_names[pad_get()], 1);
+        y += ROW_STEP;
+        value_row(R_ADDONS, sel, y, "Add-ons", "Install or remove\xe2\x80\xa6", 1);
         y += ROW_STEP;
         value_row(R_DISC1, sel, y, GI.discs > 1 ? "Disc 1 image" : "Disc image",
                   G.disc[0][0] ? base_name(G.disc[0]) : "Choose\xe2\x80\xa6", 1);
@@ -1456,7 +1492,7 @@ static int options(void)
         }
         /* right column: help for the focused row, then the setup panel */
         {
-            float hy = 238;
+            float hy = 228;
             int disc_row = sel == R_DISC1 || sel == R_DISC2;
 
             hy += text_wrap(920, hy, 300, 20, disc_row ? C_DIM : C_TEXT, row_help(sel));
@@ -1474,6 +1510,15 @@ static int options(void)
         present();
 
         act = poll_action(setup_state == 1 ? 250 : 1000);
+        if (dropped_file[0]) {                  /* a pack dropped on the window */
+            char f[LP_PATH];
+
+            snprintf(f, sizeof(f), "%s", dropped_file);
+            dropped_file[0] = 0;
+            if (addon_is_archive(f))
+                install_addon(f);
+            continue;
+        }
         if (mouse_row >= 100) {                 /* a game card */
             sel = R_GAME;
             if (act == A_OK || act == A_LEFT || act == A_RIGHT)
@@ -1539,6 +1584,10 @@ static int options(void)
             case R_DISPLAY: toggle_fullscreen(); break;
             case R_WIDE: G.widescreen = !G.widescreen; break;
             case R_PAD: pad_layout = (pad_get() + d + 3) % 3; pad_save(); break;
+            case R_ADDONS:
+                if (act == A_OK)
+                    addons_screen();
+                break;
             case R_SCALE:
                 if (act == A_OK)
                     G.scale = G.scale % 6 + 1;
@@ -1792,6 +1841,382 @@ static void close_window_safely(void)
     win = NULL;
 }
 
+
+/* ---- add-on packs (addons.c) ---- */
+
+static char bsdtar_cmd[LP_PATH];
+
+static void game_mods_dir(int g, char *out, size_t n)
+{
+    snprintf(out, n, "%s%c%s", mods_root, LP_SEP, games[g].id);
+}
+
+static void fmt_size(char *o, size_t n, uint64_t b)
+{
+    if (b >= 1000ull * 1000 * 1000)
+        snprintf(o, n, "%.1f GB", b / 1e9);
+    else if (b >= 1000ull * 1000)
+        snprintf(o, n, "%.0f MB", b / 1e6);
+    else
+        snprintf(o, n, "%.0f KB", b / 1e3 + 0.5);
+}
+
+/* Shows msg until OK or Back. */
+static void message_screen(const char *title, const char *msg, Col c)
+{
+    for (;;) {
+        int act;
+
+        background();
+        nhits = 0;
+        header(title);
+        text_wrap(72, 170, 1100, 24, c, msg);
+        footer("OK", "Back", NULL);
+        present();
+        act = poll_action(1000);
+        mouse_row = -1;
+        if (act == A_OK || act == A_BACK || act == A_QUIT || act == A_START)
+            return;
+    }
+}
+
+/* Yes/No question; returns 1 for Yes. */
+static int ask_yes_no(const char *title, const char *question, const char *yes)
+{
+    int sel = 1;
+
+    for (;;) {
+        int act;
+        float y = 170;
+
+        background();
+        nhits = 0;
+        header(title);
+        y += text_wrap(72, y, 1100, 24, C_TEXT, question) + 30;
+        for (int i = 0; i < 2; i++) {
+            float bx = 64 + i * 410;
+
+            fill(bx, y, 390, 54, sel == i ? (i ? (Col){ 120, 60, 70, 255 } : C_ACCENT) : (Col){ 30, 38, 60, 255 });
+            text(bx + 195, y + 8, 28, sel == i, sel == i && !i ? (Col){ 10, 20, 40, 255 } : C_TEXT, CENTER,
+                 i ? "Cancel" : yes);
+            hit(bx, y, 390, 54, i);
+        }
+        footer(sel ? "Cancel" : yes, "Cancel", NULL);
+        present();
+        act = poll_action(1000);
+        if (mouse_row >= 0)
+            sel = mouse_row;
+        mouse_row = -1;
+        if (act == A_LEFT || act == A_RIGHT || act == A_UP || act == A_DOWN)
+            sel = !sel;
+        else if (act == A_OK)
+            return sel == 0;
+        else if (act == A_BACK || act == A_QUIT)
+            return 0;
+    }
+}
+
+/* Extracts with a progress screen; B cancels. */
+static void install_progress(AddonPlan *p, int game, int replace)
+{
+    char md[LP_PATH], line[200], a[32], b[32];
+    AddonJob *j;
+    AddonStatus st;
+    int asked_cancel = 0;
+
+    game_mods_dir(game, md, sizeof(md));
+    lp_mkdirs(md);
+    j = addon_install_start(p, bsdtar_cmd, md, replace);
+    if (!j) {
+        message_screen("Install add-ons", "Out of memory.", C_BAD);
+        return;
+    }
+    for (;;) {
+        int act;
+        float f;
+
+        addon_install_status(j, &st);
+        if (st.finished)
+            break;
+        background();
+        nhits = 0;
+        header("Installing add-on\xe2\x80\xa6");
+        text(72, 170, 28, 1, C_TEXT, LEFT, p->name);
+        f = st.total_bytes ? (float)((double)st.done_bytes / (double)st.total_bytes) : 0;
+        fill(72, 230, 800, 18, (Col){ 30, 38, 60, 255 });
+        fill(72, 230, 800 * (f > 1 ? 1 : f), 18, C_ACCENT);
+        fmt_size(a, sizeof(a), st.done_bytes);
+        fmt_size(b, sizeof(b), st.total_bytes);
+        snprintf(line, sizeof(line), "%d / %d files  \xc2\xb7  %s of %s  \xc2\xb7  into %s", st.done_files, st.total_files,
+                 a, b, games[game].title);
+        text(72, 262, 21, 0, C_DIM, LEFT, line);
+        text_wrap(72, 310, 800, 19, C_FAINT, asked_cancel ? "Cancelling\xe2\x80\xa6"
+                  : "Files are unpacked into a temporary folder first and only moved into place at the end, "
+                    "so cancelling leaves nothing behind.");
+        footer(NULL, "Cancel", NULL);
+        present();
+        act = poll_action(200);
+        mouse_row = -1;
+        if ((act == A_BACK || act == A_QUIT) && !asked_cancel) {
+            asked_cancel = 1;
+            addon_install_cancel(j);
+        }
+    }
+    addon_install_free(j);
+    if (st.ok) {
+        char m[600];
+
+        snprintf(m, sizeof(m), "%s\n\nTo remove it later: Add-ons > %s > Remove. Files it replaced "
+                 "are kept and put back then.", st.msg, p->name);
+        message_screen("Add-on installed", m, C_GOOD);
+    } else {
+        message_screen("Add-on not installed", st.msg, C_WARN);
+    }
+}
+
+/* Reads an archive, shows what it holds and asks before installing. */
+static void install_addon(const char *archive)
+{
+    AddonPlan p;
+    char err[300], md[LP_PATH], v[200], a[32], b[32];
+    int game, replace = 0, sel = 0, shown_game = -1;
+    uint64_t freeb = 0;
+
+    background();
+    header("Reading the add-on pack\xe2\x80\xa6");
+    text(72, 170, 24, 0, C_DIM, LEFT, base_name(archive));
+    present();
+    if (addon_scan(bsdtar_cmd, archive, &p, err, sizeof(err)) != 0) {
+        message_screen("Install add-ons", err, C_BAD);
+        addon_plan_free(&p);
+        return;
+    }
+    game = p.game >= 0 ? p.game : set.game;
+    /* rows: 0 target game, 1 existing files (when any), 2 Install, 3 Cancel */
+    sel = 2;
+    for (;;) {
+        int act, ok_space;
+        float y = 150;
+        uint64_t need;
+
+        if (game != shown_game) {
+            game_mods_dir(game, md, sizeof(md));
+            addon_check_dest(&p, md);
+            freeb = addon_free_bytes(md);
+            shown_game = game;
+        }
+        need = p.total - (replace ? 0 : p.conflict_bytes) + 64ull * 1000 * 1000;
+        ok_space = freeb >= need;
+        background();
+        nhits = 0;
+        header("Install add-ons");
+        text(72, y, 30, 1, C_TEXT, LEFT, p.name);
+        y += 50;
+        for (int k = 0; k < AK_COUNT; k++) {
+            if (!p.count[k])
+                continue;
+            fmt_size(a, sizeof(a), p.bytes[k]);
+            snprintf(v, sizeof(v), "%s: %d file%s, %s", addon_kind_names[k], p.count[k], p.count[k] == 1 ? "" : "s", a);
+            text(90, y, 22, 0, C_TEXT, LEFT, v);
+            y += 32;
+        }
+        if (p.skipped || p.unsafe) {
+            snprintf(v, sizeof(v), "Left out: %d file%s that are not textures, movies, music or screens%s",
+                     p.skipped + p.unsafe, p.skipped + p.unsafe == 1 ? "" : "s",
+                     p.unsafe ? " (including links or unsafe paths)" : "");
+            text(90, y, 19, 0, C_FAINT, LEFT, v);
+            y += 28;
+        }
+        y += 12;
+        /* row 0: target game */
+        snprintf(v, sizeof(v), "%s%s", games[game].title, games[game].available ? "" : "  (not playable yet)");
+        if (sel == 0)
+            fill(64, y - 6, 800, 44, (Col){ 40, 70, 120, 200 });
+        text(90, y, 23, sel == 0, C_TEXT, LEFT, "Install for");
+        text(792, y + 1, 23, 0, p.game >= 0 && game != p.game ? C_WARN : C_TEXT, RIGHT, v);
+        tri(792 - text_w(v, 23, 0) - 22, y + 16, 13, 0, sel == 0 ? C_ACCENT : C_FAINT);
+        tri(816, y + 16, 13, 1, sel == 0 ? C_ACCENT : C_FAINT);
+        hit(64, y - 6, 800, 44, 0);
+        y += 48;
+        if (p.conflicts) {
+            fmt_size(a, sizeof(a), p.conflict_bytes);
+            snprintf(v, sizeof(v), "%s", replace ? "Replace (yours are kept for undo)" : "Keep mine");
+            if (sel == 1)
+                fill(64, y - 6, 800, 44, (Col){ 40, 70, 120, 200 });
+            snprintf(err, sizeof(err), "%d file%s already there", p.conflicts, p.conflicts == 1 ? " is" : "s are");
+            text(90, y, 23, sel == 1, C_WARN, LEFT, err);
+            text(792, y + 1, 23, 0, C_TEXT, RIGHT, v);
+            tri(792 - text_w(v, 23, 0) - 22, y + 16, 13, 0, sel == 1 ? C_ACCENT : C_FAINT);
+            tri(816, y + 16, 13, 1, sel == 1 ? C_ACCENT : C_FAINT);
+            hit(64, y - 6, 800, 44, 1);
+            y += 48;
+        }
+        y += 6;
+        snprintf(v, sizeof(v), "Install these into %s's mods folder?", games[game].title);
+        text(72, y, 25, 1, C_TEXT, LEFT, v);
+        y += 40;
+        fmt_size(a, sizeof(a), need);
+        fmt_size(b, sizeof(b), freeb);
+        snprintf(v, sizeof(v), "Needs %s, %s free.%s", a, b, ok_space ? "" : "  Not enough space: free some up first.");
+        text(72, y, 20, 0, ok_space ? C_DIM : C_BAD, LEFT, v);
+        y += 40;
+        for (int i = 0; i < 2; i++) {
+            float bx = 64 + i * 410;
+            int r = 2 + i, dim = i == 0 && !ok_space;
+
+            fill(bx, y, 390, 54, sel == r ? (i ? (Col){ 120, 60, 70, 255 } : dim ? (Col){ 70, 80, 105, 255 } : C_ACCENT)
+                                          : (Col){ 30, 38, 60, 255 });
+            text(bx + 195, y + 8, 28, sel == r, dim ? C_FAINT : sel == r && !i ? (Col){ 10, 20, 40, 255 } : C_TEXT,
+                 CENTER, i ? "Cancel" : "Install");
+            hit(bx, y, 390, 54, r);
+        }
+        snprintf(err, sizeof(err), "Goes into mods%c%s%c in the mods folder next to the AppImage.", LP_SEP,
+                 games[game].id, LP_SEP);
+        text_wrap(920, 150, 300, 19, C_DIM, err);
+        text_wrap(920, 230, 300, 18, C_FAINT,
+                  "Only textures, movies, music, screens and Event Theatre files are unpacked; programs and "
+                  "anything else in the archive are left out. Remove an add-on again under Add-ons.");
+        footer(sel == 3 ? "Cancel" : sel == 2 ? "Install" : "Change", "Cancel", NULL);
+        present();
+        act = poll_action(1000);
+        if (mouse_row >= 0)
+            sel = mouse_row;
+        mouse_row = -1;
+        switch (act) {
+        case A_QUIT:
+        case A_BACK:
+            addon_plan_free(&p);
+            return;
+        case A_UP:
+            sel = sel == 3 ? (p.conflicts ? 1 : 0) : sel == 2 ? (p.conflicts ? 1 : 0) : sel == 1 ? 0 : 2;
+            break;
+        case A_DOWN:
+            sel = sel == 0 ? (p.conflicts ? 1 : 2) : sel == 1 ? 2 : 0;
+            break;
+        case A_LEFT:
+        case A_RIGHT:
+        case A_OK:
+            if (sel == 0)
+                game = (game + (act == A_LEFT ? 2 : 1)) % 3;
+            else if (sel == 1)
+                replace = !replace;
+            else if (act != A_OK)
+                sel = sel == 2 ? 3 : 2;
+            else if (sel == 3) {
+                addon_plan_free(&p);
+                return;
+            } else if (ok_space) {
+                install_progress(&p, game, replace);
+                addon_plan_free(&p);
+                return;
+            }
+            break;
+        case A_START:
+            if (ok_space) {
+                install_progress(&p, game, replace);
+                addon_plan_free(&p);
+                return;
+            }
+            break;
+        }
+    }
+}
+
+/* Add-ons: install a pack, or remove an installed one. */
+static void addons_screen(void)
+{
+    int sel = 0;
+
+    for (;;) {
+        AddonInstalled inst[48];
+        int owner[48], n = 0, rows, act;
+        char md[LP_PATH], line[300];
+
+        for (int g = 0; g < 3 && n < 48; g++) {
+            int k;
+
+            game_mods_dir(g, md, sizeof(md));
+            k = addon_list_installed(md, inst + n, 48 - n);
+            for (int i = 0; i < k; i++)
+                owner[n + i] = g;
+            n += k;
+        }
+        rows = n + 2;
+        if (sel >= rows)
+            sel = rows - 1;
+        background();
+        nhits = 0;
+        header("Add-ons");
+        for (int i = 0; i < rows && i < 10; i++) {
+            float y = 160 + i * 48;
+
+            if (i == 0)
+                snprintf(line, sizeof(line), "Install an add-on pack (.zip or .7z)\xe2\x80\xa6");
+            else if (i <= n)
+                snprintf(line, sizeof(line), "%s  \xc2\xb7  %s  (%d files)", games[owner[i - 1]].title, inst[i - 1].name,
+                         inst[i - 1].files);
+            else
+                snprintf(line, sizeof(line), "Back");
+            if (i == sel)
+                fill(64, y - 4, 820, 44, (Col){ 40, 70, 120, 200 });
+            text(84, y + 4, 23, i == sel, i == 0 ? C_ACCENT : C_TEXT, LEFT, line);
+            hit(64, y - 4, 820, 44, i);
+        }
+        text_wrap(920, 160, 300, 20, C_DIM,
+                  sel == 0 ? "HD textures, upscaled movies, music, title screens and Event Theatre previews. "
+                             "You can also drop a .zip or .7z on this window."
+                  : sel <= n ? "Press to remove this add-on. Files it replaced are put back."
+                             : "Back to the settings.");
+        if (!n)
+            text_wrap(920, 300, 300, 18, C_FAINT, "No add-ons installed yet.");
+        footer(sel == 0 ? "Choose" : sel <= n ? "Remove" : "Back", "Back", NULL);
+        present();
+        act = poll_action(1000);
+        if (dropped_file[0]) {
+            char f[LP_PATH];
+
+            snprintf(f, sizeof(f), "%s", dropped_file);
+            dropped_file[0] = 0;
+            if (addon_is_archive(f))
+                install_addon(f);
+            continue;
+        }
+        if (mouse_row >= 0)
+            sel = mouse_row;
+        mouse_row = -1;
+        switch (act) {
+        case A_UP: sel = sel ? sel - 1 : rows - 1; break;
+        case A_DOWN: sel = (sel + 1) % rows; break;
+        case A_BACK: case A_QUIT: return;
+        case A_OK:
+            if (sel == 0) {
+                char p[LP_PATH];
+                int r;
+
+                browse_archives = 1;
+                r = browse(p, sizeof(p));
+                browse_archives = 0;
+                if (r == 1)
+                    install_addon(p);
+            } else if (sel <= n) {
+                char q[400], msg[200];
+
+                snprintf(q, sizeof(q), "Remove \"%s\" from %s? Its %d file%s are deleted; files it replaced are put back.",
+                         inst[sel - 1].name, games[owner[sel - 1]].title, inst[sel - 1].files,
+                         inst[sel - 1].files == 1 ? "" : "s");
+                if (ask_yes_no("Remove add-on", q, "Remove")) {
+                    game_mods_dir(owner[sel - 1], md, sizeof(md));
+                    addon_remove(md, inst[sel - 1].id, msg, sizeof(msg));
+                    message_screen("Add-on removed", msg, C_GOOD);
+                }
+            } else {
+                return;
+            }
+            break;
+        }
+    }
+}
+
 static const char *game_argv[72];
 static int ng_prefix;
 static char game_path[LP_PATH];
@@ -1821,11 +2246,16 @@ int main(int argc, char **argv)
 {
     char err[300] = "";
     int auto_start = 0, go;
-    const char *iso_arg = NULL;
+    const char *iso_arg = NULL, *addon_arg = NULL;
 
     paths();
     load_settings();
     migrate();
+    {
+        const char *b = getenv("XENO_BSDTAR");
+
+        snprintf(bsdtar_cmd, sizeof(bsdtar_cmd), "%s", b && *b ? b : "bsdtar");
+    }
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--")) {
             for (int k = i + 1; k < argc && ng_prefix < 64; k++)
@@ -1837,6 +2267,8 @@ int main(int argc, char **argv)
             for (int g = 0; g < 3; g++)
                 if (!strcmp(argv[i] + 7, games[g].id) && games[g].available)
                     set.game = g;
+        } else if (argv[i][0] != '-' && lp_isfile(argv[i]) && addon_is_archive(argv[i])) {
+            addon_arg = argv[i];
         } else if (argv[i][0] != '-' && lp_isfile(argv[i])) {
             iso_arg = argv[i];
         }
@@ -1878,7 +2310,7 @@ int main(int argc, char **argv)
     set_mods_dir();
     check_discs();
 
-    if (auto_start && launch_ready()) {
+    if (auto_start && launch_ready() && !addon_arg) {
         int ok = 1;
 
         if (set.game == 0) {
@@ -1937,6 +2369,8 @@ int main(int argc, char **argv)
     if (set.game == 0 && !disc_err[0][0] && prepare(err, sizeof(err)) != 0)
         snprintf(disc_err[0], sizeof(disc_err[0]), "%s", err);
     save_settings();
+    if (addon_arg)
+        install_addon(addon_arg);
     go = options();
     save_settings();
     conv_free(conv);

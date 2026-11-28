@@ -52,6 +52,7 @@ export XENO_PC_MODS_DIR="${XENO_PC_MODS_DIR:-$MODS}"
 mkdir -p "$XENO_PC_MODS_DIR"
 export XENO_PC_DATA_DIR="$DATA" XENO_LAUNCHER_CONFIG_DIR="$CONF"
 export XENO_FFMPEG="$HERE/usr/libexec/xenosaga-pc/ffmpeg"
+export XENO_BSDTAR="$HERE/usr/libexec/xenosaga-pc/bsdtar"   # add-on packs (.zip/.7z), libarchive
 
 # Bug reports: lines written to this file act in the running game, e.g.
 #   echo "record scene 150" >> ~/.local/share/xenosaga-pc/control
