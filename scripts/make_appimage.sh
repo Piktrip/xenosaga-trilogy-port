@@ -79,6 +79,9 @@ done
 
 # ---- data that is ours, docs, licenses ----
 cp games/ep1/pc/data/theatre_names.txt "$APPDIR/usr/share/xenosaga-pc/"
+# Episode II HD packs: hashes the known packs must not replace (read by
+# xenosaga2 before <textures>/ignore.txt; without it SLUS-20892 packs draw white text)
+[ -f games/ep2/pc/data/hdtex_ignore.txt ] && cp games/ep2/pc/data/hdtex_ignore.txt "$APPDIR/usr/share/xenosaga-pc/"
 [ -n "$PERSONAL" ] && cp games/ep1/pc/data/theatre.pak "$APPDIR/usr/share/xenosaga-pc/"
 cp /usr/share/licenses/noto-fonts/LICENSE "$APPDIR/usr/share/doc/xenosaga-pc/NotoSans-LICENSE.txt" 2>/dev/null || true
 cp /usr/share/licenses/libarchive/BSD-2-Clause.txt "$APPDIR/usr/share/doc/xenosaga-pc/libarchive-LICENSE.txt" 2>/dev/null || true
