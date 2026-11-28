@@ -14,6 +14,7 @@
  *   SLUS-xxxxx/replacements/...    a PCSX2 texture pack, installed as
  *                                  Replacements/textures/SLUS-xxxxx/...
  *   theatre.pak                    Event Theatre previews (Episode I)
+ *   theatre-ep2.pak                Event Theatre previews (Episode II)
  *   xenosaga-addon.ini             optional: game=ep1|ep2|ep3, name=, id=
  *
  * Installed packs are listed in <mods>/addons/<id>.files ("+ path" new,
@@ -187,6 +188,14 @@ static int map_entry_layout(const char *const *comp, const size_t *len, int n, c
             snprintf(dst, dsize, "Replacements/textures/%.10s/%s", comp[i], comp[i + 2]);
             return 1;
         }
+    /* Episode II's Event Theatre previews, wherever they sit in the pack:
+     * the game reads them from <mods>/Replacements/theatre/ */
+    if (len[n - 1] == 15 && !strncasecmp(comp[n - 1], "theatre-ep2.pak", 15)) {
+        *kind = AK_PREVIEWS;
+        *game = 1;
+        snprintf(dst, dsize, "Replacements/theatre/theatre-ep2.pak");
+        return 1;
+    }
     /* [mods/][Replacements/]<kind>/... */
     for (int i = 0; i + 1 < n; i++) {
         int k = -1;

@@ -79,6 +79,7 @@ done
 
 # ---- data that is ours, docs, licenses ----
 cp games/ep1/pc/data/theatre_names.txt "$APPDIR/usr/share/xenosaga-pc/"
+[ -f games/ep2/pc/data/theatre_names.txt ] && cp games/ep2/pc/data/theatre_names.txt "$APPDIR/usr/share/xenosaga-pc/theatre_names_ep2.txt"
 # Episode II HD packs: hashes the known packs must not replace (read by
 # xenosaga2 before <textures>/ignore.txt; without it SLUS-20892 packs draw white text)
 [ -f games/ep2/pc/data/hdtex_ignore.txt ] && cp games/ep2/pc/data/hdtex_ignore.txt "$APPDIR/usr/share/xenosaga-pc/"

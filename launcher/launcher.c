@@ -74,6 +74,7 @@ static Settings set;
 #define G (set.g[set.game])
 #define GI (games[set.game])
 /* G.disc[disc_slot] of the old single-game launcher: the chosen game's first disc */
+static char theatre_pak[LP_PATH];   /* XENO_PC_THEATRE_PAK at start-up (Episode I only) */
 static char conf_dir[LP_PATH], conf_file[LP_PATH], data_dir[LP_PATH], mods_dir[LP_PATH], mods_root[LP_PATH];
 static char extract_dir[LP_PATH], ffmpeg_cmd[LP_PATH], log_path[LP_PATH], exe_dir[LP_PATH], bin_dir[LP_PATH];
 
@@ -1655,6 +1656,8 @@ static void game_env(void)
     lp_setenv("XENO_ISO2", GI.discs > 1 && G.disc[1][0] ? G.disc[1] : NULL);
     lp_setenv("XENO_GAME_DIR", set.game == 0 ? extract_dir : NULL);
     lp_setenv("XENO_PC_MODS_DIR", mods_dir);
+    /* the Episode I preview pack AppRun found must not reach the other games */
+    lp_setenv("XENO_PC_THEATRE_PAK", set.game == 0 && theatre_pak[0] ? theatre_pak : NULL);
     lp_setenv("XENO_PC_RENDERER", G.gl ? "gl" : "software");
     lp_setenv("XENO_PC_FULLSCREEN", set.fullscreen ? "1" : NULL);
     lp_setenv("XENO_PC_WIDESCREEN", G.widescreen ? "1" : "0");
@@ -1787,6 +1790,8 @@ static void paths(void)
         snprintf(data_dir, sizeof(data_dir), "%s", e);
     else
         lp_data_dir(data_dir, sizeof(data_dir));
+    if ((e = getenv("XENO_PC_THEATRE_PAK")) && *e)
+        snprintf(theatre_pak, sizeof(theatre_pak), "%s", e);
     if ((e = getenv("XENO_PC_MODS_DIR")) && *e)
         snprintf(mods_root, sizeof(mods_root), "%s", e);
     else
