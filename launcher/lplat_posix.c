@@ -296,7 +296,8 @@ int lp_list_dir(const char *dir, LpDirEnt **out)
         n++;
     }
     closedir(d);
-    qsort(v, (size_t)n, sizeof(*v), cmp_ent);
+    if (n > 1)
+        qsort(v, (size_t)n, sizeof(*v), cmp_ent);
     *out = v;
     return n;
 }

@@ -104,6 +104,29 @@ Limitations for now:
 - The analog sticks can't be remapped.
 - Remapping is done in the launcher; there is no remap screen inside the games.
 
+### Bringing your PCSX2 saves
+
+If you played on PCSX2, the launcher copies those saves onto the port's memory
+card 1:
+
+1. In the launcher, go to **Saves → Import from PCSX2…**.
+2. It lists the memory cards PCSX2 keeps on this computer (the normal PCSX2
+   folder, the Flatpak version, EmuDeck and RetroDECK, and the folder set in
+   PCSX2's settings), with how many Xenosaga saves each holds. **Choose a
+   memory card or save file…** finds one anywhere else.
+3. Open a card. **Import all new saves** copies every save that is not on
+   memory card 1 yet, or pick one save to copy just that one.
+
+All three kinds of PCSX2 memory card work: file cards (`.ps2`, 8 MB and the
+16/32/64 MB sizes, also `.mcd`/`.bin` dumps), folder cards, and single
+exported saves (`.psu`). PS1 cards are recognised but can't hold PS2 saves.
+
+PCSX2's cards are only read, never changed. Each save is checked byte for byte
+before it is put on memory card 1. Xenosaga uses fixed save slots, so if memory
+card 1 already has a different save with the same name, the import leaves it
+alone; pick that save on its own to replace it. The one there now is moved to
+`~/.local/share/xenosaga-pc/memcard0-replaced/`, not deleted.
+
 ### What you supply
 
 | What | Needed? |

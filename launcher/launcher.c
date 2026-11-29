@@ -31,12 +31,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
 
 #include "launcher.h"
 #include "addons.h"
+#include "mcimport.h"
 #include "font_atlas.h"
 
 #define VW 1280
@@ -840,6 +842,8 @@ static void scan_discs(void)
 
 /* The file browser; returns 1 with path set when an .iso was picked. */
 static int browse_archives;     /* the browser picks an add-on (.zip/.7z) instead of a disc */
+static int browse_cards;        /* ... or a PCSX2 memory card (file or folder) or a .psu save */
+static char browse_start[LP_PATH];
 static char last_addon_dir[LP_PATH];
 
 static int browse(char *path, size_t size)
@@ -848,7 +852,9 @@ static int browse(char *path, size_t size)
     LpDirEnt *ents = NULL;
     int n = 0, sel = 0, top = 0, places = 0;
 
-    if (browse_archives) {
+    if (browse_cards) {
+        snprintf(dir, sizeof(dir), "%s", browse_start[0] && lp_isdir(browse_start) ? browse_start : lp_home());
+    } else if (browse_archives) {
         if (last_addon_dir[0] && lp_isdir(last_addon_dir))
             snprintf(dir, sizeof(dir), "%s", last_addon_dir);
         else {
@@ -880,7 +886,9 @@ reload:
         snprintf(ents[k].name, sizeof(ents[k].name), "..");
         ents[k++].is_dir = 2;
         for (int i = 0; i < m; i++)
-            if (all[i].is_dir || (browse_archives ? addon_is_archive(all[i].name) : has_iso_ext(all[i].name)))
+            if (all[i].is_dir || (browse_cards      ? mc_card_name(all[i].name)
+                                  : browse_archives ? addon_is_archive(all[i].name)
+                                                    : has_iso_ext(all[i].name)))
                 ents[k++] = all[i];
         free(all);
         n = k;
@@ -893,7 +901,8 @@ reload:
 
         background();
         nhits = 0;
-        header(browse_archives ? "Choose an add-on pack (.zip or .7z)"
+        header(browse_cards ? "Choose a PCSX2 memory card or save"
+               : browse_archives ? "Choose an add-on pack (.zip or .7z)"
                : GI.discs > 1 ? (disc_slot ? "Choose your disc 2 image" : "Choose your disc 1 image") : "Choose your disc image");
         text(72, 160, 22, 0, C_DIM, LEFT, places ? "Places" : dir);
         if (sel < top)
@@ -916,7 +925,9 @@ reload:
         if (n == 0)
             text(84, 204, 24, 0, C_FAINT, LEFT, "(nothing here)");
         text_wrap(920, 200, 300, 20, C_DIM,
-                  browse_archives ? "Pick an add-on pack: HD textures, movies, music or screens in a .zip or .7z. "
+                  browse_cards ? "Pick a memory card file (.ps2, .mcd, .bin), a folder memory card (open it), "
+                                 "or a single exported save (.psu)."
+                  : browse_archives ? "Pick an add-on pack: HD textures, movies, music or screens in a .zip or .7z. "
                                     "Folders, .zip and .7z files are shown."
                                   : "Pick the .iso of your own disc. Folders and .iso files are shown.");
         if (!places) {
@@ -994,13 +1005,19 @@ reload:
 
                 snprintf(p, sizeof(p), "%s%s%s", dir, (dl && dir[dl - 1] == LP_SEP) ? "" : (char[]){ LP_SEP, 0 },
                          ents[sel].name);
+                if (ents[sel].is_dir && browse_cards && mc_is_folder_card(p)) {
+                    snprintf(path, size, "%s", p);
+                    free(ents);
+                    return 1;
+                }
                 if (ents[sel].is_dir) {
                     snprintf(dir, sizeof(dir), "%s", p);
                     goto reload;
                 }
-                if (browse_archives) {
+                if (browse_archives || browse_cards) {
                     snprintf(path, size, "%s", p);
-                    snprintf(last_addon_dir, sizeof(last_addon_dir), "%s", dir);
+                    if (browse_archives)
+                        snprintf(last_addon_dir, sizeof(last_addon_dir), "%s", dir);
                     free(ents);
                     return 1;
                 }
@@ -1221,8 +1238,8 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_ADDONS, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
-#define ROW_STEP 45
+enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
+#define ROW_STEP 41
 
 static const char *scale_tag(int k)
 {
@@ -1329,6 +1346,10 @@ static const char *row_help(int r)
     case R_ADDONS:
         return "Install HD textures, upscaled movies, music or title screens from a .zip or .7z pack, or remove "
                "one. Dropping a pack on this window works too.";
+    case R_SAVES:
+        return "Bring your saves over from PCSX2: the launcher finds PCSX2's memory cards (file and folder cards, "
+               "also Flatpak, EmuDeck and RetroDECK) and copies the Xenosaga saves onto memory card 1. PCSX2's "
+               "cards are only read, never changed.";
     case R_LAUNCH:
         if (disc_err[0][0])
             return GI.discs > 1 ? "Choose the disc 1 image first." : "Choose the disc image first.";
@@ -1349,14 +1370,14 @@ static void value_row(int r, int sel, float y, const char *label, const char *va
     if (is_disc && disc_err[r == R_DISC2][0] && enabled)
         vc = r == R_DISC2 ? C_WARN : C_BAD;
     if (r == sel) {
-        fill(64, y - 6, 800, 42, (Col){ 40, 70, 120, 200 });
-        fill(64, y - 6, 5, 42, C_ACCENT);
+        fill(64, y - 5, 800, 38, (Col){ 40, 70, 120, 200 });
+        fill(64, y - 5, 5, 38, C_ACCENT);
     }
     text(90, y, 24, r == sel, lc, LEFT, label);
     if (value) {
         char fit[256];
         float w, room = vx - 28 - 110 - text_w(label, 24, 1);
-        int arrows = enabled && !is_disc && r != R_ADDONS;
+        int arrows = enabled && !is_disc && r != R_ADDONS && r != R_SAVES;
 
         snprintf(fit, sizeof(fit), "%s", value);
         while (strlen(fit) > 4 && text_w(fit, 23, 0) > room)        /* too long: cut, end with ... */
@@ -1368,7 +1389,7 @@ static void value_row(int r, int sel, float y, const char *label, const char *va
             tri(vx - 4, y + 17, 13, 1, r == sel ? C_ACCENT : C_FAINT);
         }
     }
-    hit(64, y - 6, 800, 42, r);
+    hit(64, y - 5, 800, 38, r);
 }
 
 /* The game picker: one card per episode; Episode III says "Coming soon". */
@@ -1395,6 +1416,7 @@ static void game_cards(int sel, float y)
 }
 
 static void addons_screen(void);
+static void saves_screen(void);
 static void controls_screen(void);
 static int ct_custom(int game);
 static void ct_path(int game, char *out, size_t n);
@@ -1469,6 +1491,8 @@ static int options(void)
         value_row(R_PAD, sel, y, "Controller", v, 1);
         y += ROW_STEP;
         value_row(R_ADDONS, sel, y, "Add-ons", "Install or remove\xe2\x80\xa6", 1);
+        y += ROW_STEP;
+        value_row(R_SAVES, sel, y, "Saves", "Import from PCSX2\xe2\x80\xa6", 1);
         y += ROW_STEP;
         value_row(R_DISC1, sel, y, GI.discs > 1 ? "Disc 1 image" : "Disc image",
                   G.disc[0][0] ? base_name(G.disc[0]) : "Choose\xe2\x80\xa6", 1);
@@ -1603,6 +1627,10 @@ static int options(void)
             case R_ADDONS:
                 if (act == A_OK)
                     addons_screen();
+                break;
+            case R_SAVES:
+                if (act == A_OK)
+                    saves_screen();
                 break;
             case R_SCALE:
                 if (act == A_OK)
@@ -2650,6 +2678,361 @@ static void addons_screen(void)
                     addon_remove(md, inst[sel - 1].id, msg, sizeof(msg));
                     message_screen("Add-on removed", msg, C_GOOD);
                 }
+            } else {
+                return;
+            }
+            break;
+        }
+    }
+}
+
+/* ---- importing saves from PCSX2 (mcimport.c) ---- */
+
+static void mc_dirs(char *card, size_t n, char *tmp, size_t tn)
+{
+    join(card, n, data_dir, "memcard0");
+    join(tmp, tn, data_dir, "memcard0-importing");   /* scratch: never inside memcard0 */
+}
+
+static void fmt_date(char *o, size_t n, int64_t t)
+{
+    time_t tt = (time_t)t;
+    struct tm *tm = t ? localtime(&tt) : NULL;
+
+    if (!tm || !strftime(o, n, "%d %b %Y, %H:%M", tm))
+        snprintf(o, n, "date unknown");
+}
+
+/* The path with the home folder written as ~. */
+static void tilde(char *o, size_t n, const char *p)
+{
+    const char *h = lp_home();
+    size_t hl = strlen(h);
+
+    if (hl > 1 && !strncmp(p, h, hl) && (p[hl] == LP_SEP || !p[hl]))
+        snprintf(o, n, "~%s", p + hl);
+    else
+        snprintf(o, n, "%s", p);
+}
+
+static const char *const ep_short[3] = { "Episode I", "Episode II", "Episode III" };
+enum { MS_NEW, MS_SAME, MS_DIFF };
+
+static int mc_state(McCard *c, int i, const McSave *s)
+{
+    char card[LP_PATH], tmp[LP_PATH], d[LP_PATH];
+
+    mc_dirs(card, sizeof(card), tmp, sizeof(tmp));
+    snprintf(d, sizeof(d), "%s%c%s", card, LP_SEP, s->dir);
+    if (!lp_isdir(d) && !lp_isfile(d))
+        return MS_NEW;
+    return mc_same(c, i, d) ? MS_SAME : MS_DIFF;
+}
+
+/* Moves memory card 1's folder dir to memcard0-replaced/<dir>-<time> (kept, not deleted). */
+static int mc_set_aside(const char *dir, char *where, size_t n)
+{
+    char card[LP_PATH], tmp[LP_PATH], from[LP_PATH], root[LP_PATH], stamp[32] = "old";
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+
+    mc_dirs(card, sizeof(card), tmp, sizeof(tmp));
+    join(root, sizeof(root), data_dir, "memcard0-replaced");
+    if (tm)
+        strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", tm);
+    snprintf(from, sizeof(from), "%s%c%s", card, LP_SEP, dir);
+    snprintf(where, n, "%s%c%s-%s", root, LP_SEP, dir, stamp);
+    if (lp_mkdirs(root) || lp_isdir(where) || lp_isfile(where))
+        return -1;
+    return lp_replace(from, where);
+}
+
+static void card_screen(const char *path)
+{
+    McCard *c;
+    const McSave *all;
+    char err[300], card[LP_PATH], tmp[LP_PATH], line[400], where[LP_PATH], shown[LP_PATH];
+    int idx[128], st[128], n = 0, na, sel = 0, top = 0, dirty = 1;
+
+    if (mc_open(path, &c, err, sizeof(err))) {
+        message_screen("Import saves", err, C_BAD);
+        return;
+    }
+    if (mc_kind(c) == MC_PS1) {
+        mc_close(c);
+        message_screen("Import saves", "This is a PS1 memory card. PS1 cards cannot hold PS2 saves, so there is "
+                       "nothing to import from it.", C_WARN);
+        return;
+    }
+    na = mc_saves(c, &all);
+    for (int i = 0; i < na && n < 128; i++)
+        if (all[i].game >= 0) {
+            int k = n++;
+
+            while (k > 0 && strcmp(all[idx[k - 1]].dir, all[i].dir) > 0) {
+                idx[k] = idx[k - 1];
+                k--;
+            }
+            idx[k] = i;
+        }
+    if (!n) {
+        snprintf(line, sizeof(line), "There are no Xenosaga saves on this memory card%s.",
+                 na ? " (only saves of other games)" : "");
+        mc_close(c);
+        message_screen("Import saves", line, C_WARN);
+        return;
+    }
+    mc_dirs(card, sizeof(card), tmp, sizeof(tmp));
+    tilde(shown, sizeof(shown), path);
+    for (;;) {
+        const int rows_shown = 8;
+        int rows = n + 2, act, nnew = 0;
+
+        if (dirty) {
+            for (int k = 0; k < n; k++)
+                st[k] = mc_state(c, idx[k], &all[idx[k]]);
+            dirty = 0;
+        }
+        for (int k = 0; k < n; k++)
+            nnew += st[k] == MS_NEW;
+        if (sel >= rows)
+            sel = rows - 1;
+        if (sel < top)
+            top = sel;
+        if (sel >= top + rows_shown)
+            top = sel - rows_shown + 1;
+        background();
+        nhits = 0;
+        header("Import saves from PCSX2");
+        text(72, 150, 20, 0, C_DIM, LEFT, shown);
+        for (int i = top; i < rows && i < top + rows_shown; i++) {
+            float y = 196 + (i - top) * 50;
+            Col tc = C_TEXT;
+
+            if (i == sel)
+                fill(64, y - 6, 820, 44, (Col){ 40, 70, 120, 200 });
+            if (i == 0) {
+                snprintf(line, sizeof(line), "Import all new saves (%d)", nnew);
+                tc = nnew ? C_ACCENT : C_FAINT;
+            } else if (i <= n) {
+                const McSave *s = &all[idx[i - 1]];
+                const char *stxt = st[i - 1] == MS_NEW ? "new" : st[i - 1] == MS_SAME ? "already on card 1" : "name in use";
+
+                snprintf(line, sizeof(line), "%s  \xc2\xb7  %s", ep_short[s->game], s->title[0] ? s->title : s->dir);
+                text(870, y + 6, 20, 0, st[i - 1] == MS_NEW ? C_GOOD : st[i - 1] == MS_SAME ? C_FAINT : C_WARN, RIGHT,
+                     stxt);
+            } else {
+                snprintf(line, sizeof(line), "Back");
+            }
+            text(84, y + 4, 23, i == sel, tc, LEFT, line);
+            hit(64, y - 6, 820, 44, i);
+        }
+        if (sel == 0) {
+            text_wrap(920, 196, 300, 20, C_DIM,
+                      "Copies every save that is not on memory card 1 yet. A save whose name is already used on "
+                      "memory card 1 is left alone: pick it on its own to replace it. PCSX2's card is not changed.");
+        } else if (sel <= n) {
+            const McSave *s = &all[idx[sel - 1]];
+            char date[64], size[32];
+            float hy = 196;
+
+            fmt_date(date, sizeof(date), s->modified);
+            fmt_size(size, sizeof(size), s->bytes);
+            snprintf(line, sizeof(line), "%s\n%s\nSaved %s\n%d files, %s", s->title[0] ? s->title : s->dir, s->dir, date,
+                     s->files, size);
+            hy += text_wrap(920, hy, 300, 20, C_TEXT, line) + 16;
+            text_wrap(920, hy, 300, 20, st[sel - 1] == MS_DIFF ? C_WARN : C_DIM,
+                      st[sel - 1] == MS_NEW    ? "Press to copy it onto memory card 1."
+                      : st[sel - 1] == MS_SAME ? "Memory card 1 already has this exact save."
+                                               : "Memory card 1 has a different save with this name (the game uses "
+                                                 "fixed save slots). Press to replace it; the one there now is kept "
+                                                 "in a backup folder, not deleted.");
+        } else {
+            text_wrap(920, 196, 300, 20, C_DIM, "Back to the list of memory cards.");
+        }
+        footer(sel == 0 ? (nnew ? "Import" : NULL) : sel <= n ? (st[sel - 1] == MS_SAME ? NULL : "Import") : "Back",
+               "Back", NULL);
+        present();
+        act = poll_action(1000);
+        if (mouse_row >= 0)
+            sel = mouse_row;
+        mouse_row = -1;
+        switch (act) {
+        case A_UP: sel = sel ? sel - 1 : rows - 1; break;
+        case A_DOWN: sel = (sel + 1) % rows; break;
+        case A_LEFT: sel = sel > rows_shown ? sel - rows_shown : 0; break;
+        case A_RIGHT: sel = sel + rows_shown < rows ? sel + rows_shown : rows - 1; break;
+        case A_BACK: case A_QUIT: mc_close(c); return;
+        case A_OK:
+            if (sel == rows - 1) {
+                mc_close(c);
+                return;
+            }
+            if (sel == 0) {
+                int ok = 0, failed = 0;
+
+                if (!nnew)
+                    break;
+                snprintf(line, sizeof(line), "Copy %d new save%s from this PCSX2 memory card onto memory card 1?", nnew,
+                         nnew == 1 ? "" : "s");
+                if (!ask_yes_no("Import saves", line, "Import"))
+                    break;
+                for (int k = 0; k < n; k++)
+                    if (st[k] == MS_NEW) {
+                        if (mc_import(c, idx[k], card, tmp, err, sizeof(err)) == 0)
+                            ok++;
+                        else
+                            failed++;
+                    }
+                dirty = 1;
+                if (failed)
+                    snprintf(line, sizeof(line), "%d save%s copied, %d failed: %s", ok, ok == 1 ? "" : "s", failed, err);
+                else
+                    snprintf(line, sizeof(line), "%d save%s copied onto memory card 1. Load %s from the game's "
+                             "Continue / Load menu.", ok, ok == 1 ? "" : "s", ok == 1 ? "it" : "them");
+                message_screen("Import saves", line, failed ? C_WARN : C_GOOD);
+            } else if (st[sel - 1] == MS_NEW) {
+                if (mc_import(c, idx[sel - 1], card, tmp, err, sizeof(err)) == 0) {
+                    dirty = 1;
+                    message_screen("Import saves", "The save was copied onto memory card 1.", C_GOOD);
+                } else {
+                    message_screen("Import saves", err, C_BAD);
+                }
+            } else if (st[sel - 1] == MS_DIFF) {
+                const McSave *s = &all[idx[sel - 1]];
+                char from[LP_PATH], wshown[LP_PATH];
+
+                snprintf(line, sizeof(line), "Memory card 1 already has a different save named %s. Replace it with "
+                         "the one from PCSX2 (\"%s\")? The save there now is moved to a backup folder "
+                         "(memcard0-replaced), not deleted.", s->dir, s->title[0] ? s->title : s->dir);
+                if (!ask_yes_no("Replace save", line, "Replace"))
+                    break;
+                snprintf(from, sizeof(from), "%s%c%s", card, LP_SEP, s->dir);
+                if (mc_set_aside(s->dir, where, sizeof(where))) {
+                    message_screen("Replace save", "The save on memory card 1 could not be moved aside, so nothing "
+                                   "was changed.", C_BAD);
+                } else if (mc_import(c, idx[sel - 1], card, tmp, err, sizeof(err))) {
+                    int back = lp_replace(where, from);
+
+                    snprintf(line, sizeof(line), "%s %s", err, back ? "The old save is in memcard0-replaced." 
+                                                               : "The old save was put back.");
+                    message_screen("Replace save", line, C_BAD);
+                } else {
+                    tilde(wshown, sizeof(wshown), where);
+                    snprintf(line, sizeof(line), "The save was replaced. The old one is kept in %s.", wshown);
+                    message_screen("Replace save", line, C_GOOD);
+                }
+                dirty = 1;
+            }
+            break;
+        }
+    }
+}
+
+static void saves_screen(void)
+{
+    static char found[24][1024];
+    int nf, sel = 0, info[24];
+
+    nf = mc_find_cards(found, 24);
+    for (int i = 0; i < nf; i++) {     /* Xenosaga saves on each card; -1 = unusable, -2 = PS1 card */
+        McCard *c;
+        const McSave *s;
+        char err[200];
+        int k;
+
+        info[i] = -1;
+        if (mc_open(found[i], &c, err, sizeof(err)))
+            continue;
+        if (mc_kind(c) == MC_PS1) {
+            info[i] = -2;
+        } else {
+            k = mc_saves(c, &s);
+            info[i] = 0;
+            for (int j = 0; j < k; j++)
+                info[i] += s[j].game >= 0;
+        }
+        mc_close(c);
+    }
+    for (;;) {
+        int rows = nf + 2, act;
+        char line[400], shown[LP_PATH];
+
+        if (sel >= rows)
+            sel = rows - 1;
+        background();
+        nhits = 0;
+        header("Import saves from PCSX2");
+        text(72, 150, 20, 0, C_DIM, LEFT, nf ? "PCSX2 memory cards found on this computer:" : "No PCSX2 memory cards "
+             "were found in the usual places.");
+        for (int i = 0; i < rows && i < 9; i++) {
+            float y = 196 + i * 50;
+
+            if (i == sel)
+                fill(64, y - 6, 820, 44, (Col){ 40, 70, 120, 200 });
+            if (i < nf) {
+                const char *st = info[i] == -2 ? "PS1 card" : info[i] < 0 ? "empty or unreadable" : NULL;
+                char cnt[48];
+
+                if (!st) {
+                    snprintf(cnt, sizeof(cnt), "%d Xenosaga save%s", info[i], info[i] == 1 ? "" : "s");
+                    st = cnt;
+                }
+                text(84, y + 4, 23, i == sel, info[i] > 0 ? C_TEXT : C_DIM, LEFT,
+                     base_name(found[i]));
+                text(870, y + 6, 20, 0, info[i] > 0 ? C_GOOD : C_FAINT, RIGHT, st);
+            } else {
+                text(84, y + 4, 23, i == sel, i == nf ? C_ACCENT : C_TEXT, LEFT,
+                     i == nf ? "Choose a memory card or save file\xe2\x80\xa6" : "Back");
+            }
+            hit(64, y - 6, 820, 44, i);
+        }
+        if (sel < nf) {
+            tilde(shown, sizeof(shown), found[sel]);
+            snprintf(line, sizeof(line), "%s\n\n%s", shown,
+                     info[sel] > 0 ? "Press to see its Xenosaga saves and copy them onto memory card 1."
+                     : info[sel] == -2 ? "PS1 cards cannot hold PS2 saves."
+                     : info[sel] == 0 ? "This card has no Xenosaga saves."
+                                      : "This card is empty (never formatted) or cannot be read.");
+            text_wrap(920, 196, 300, 20, C_DIM, line);
+        } else {
+            text_wrap(920, 196, 300, 20, C_DIM,
+                      sel == nf ? "Pick a card PCSX2 keeps somewhere else: a .ps2 file, a folder memory card, or a "
+                                  "single save exported as .psu."
+                                : "Back to the settings.");
+        }
+        footer(sel < nf ? (info[sel] > 0 ? "Open" : NULL) : sel == nf ? "Choose" : "Back", "Back", NULL);
+        present();
+        act = poll_action(1000);
+        if (mouse_row >= 0)
+            sel = mouse_row;
+        mouse_row = -1;
+        switch (act) {
+        case A_UP: sel = sel ? sel - 1 : rows - 1; break;
+        case A_DOWN: sel = (sel + 1) % rows; break;
+        case A_BACK: case A_QUIT: return;
+        case A_OK:
+            if (sel < nf) {
+                if (info[sel] > 0)
+                    card_screen(found[sel]);
+                else if (info[sel] == -2)
+                    card_screen(found[sel]);
+            } else if (sel == nf) {
+                char p[LP_PATH];
+                int r;
+
+                if (nf) {
+                    snprintf(browse_start, sizeof(browse_start), "%s", found[0]);
+                    if (strrchr(browse_start, LP_SEP))
+                        *strrchr(browse_start, LP_SEP) = 0;
+                } else {
+                    snprintf(browse_start, sizeof(browse_start), "%s", lp_home());
+                }
+                browse_cards = 1;
+                r = browse(p, sizeof(p));
+                browse_cards = 0;
+                if (r == 1)
+                    card_screen(p);
             } else {
                 return;
             }
