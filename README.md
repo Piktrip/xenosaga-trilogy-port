@@ -69,6 +69,13 @@ release is checked for game bytes before it is published (see
    Desktop and Documents folders; Browse finds them anywhere. Episode II's disc
    2 is only needed when the story reaches it.
 4. Launch. Gamepad, keyboard and mouse all work in the launcher.
+5. Controls: the Controller row picks the button icons the games show
+   (PlayStation, Xbox or Nintendo Switch; Xbox and Switch confirm with A).
+   Press it to open the Controls screen: every PS2 button with what it does
+   in that episode, its original PS2 button and the controller button and key
+   it is on now. Pick one, press the new button or key (a button already in
+   use is swapped), or restore the defaults. Each episode keeps its own
+   mapping (`<data>/<ep>/controls.txt`), and the games' prompts follow it.
 
 The first time Episode I is launched, the launcher converts its movies and
 streamed music into `mods/ep1/Original` (about 2 minutes and 6 GB), once.

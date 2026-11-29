@@ -722,22 +722,25 @@ static void present(void)
     SDL_RenderPresent(ren);
 }
 
+static char script_word[32];    /* the last token script_action read (ct_capture: pad:/key:) */
+
 static int script_action(void)
 {
     static const char *pos;
     static const struct { const char *name; int act; } names[] = {
         { "up", A_UP }, { "down", A_DOWN }, { "left", A_LEFT }, { "right", A_RIGHT }, { "ok", A_OK },
         { "back", A_BACK }, { "start", A_START }, { "wait", A_NONE }, { "quit", A_QUIT } };
-    char word[16];
+    char word[32];
     int n = 0;
 
     if (!pos)
         pos = getenv("XENO_LAUNCHER_SCRIPT");
     if (!pos || !*pos)
         return -1;
-    while (*pos && *pos != ',' && n < 15)
+    while (*pos && *pos != ',' && n < 31)
         word[n++] = *pos++;
     word[n] = 0;
+    snprintf(script_word, sizeof(script_word), "%s", word);
     if (*pos == ',')
         pos++;
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
@@ -1312,8 +1315,9 @@ static const char *row_help(int r)
                       "higher is sharper but needs a faster graphics card."
                     : "Only for the OpenGL renderer.";
     case R_PAD:
-        return "The button icons shown in the game, and A to confirm / B to cancel on Xbox and Switch "
-               "controllers. Shared by all episodes; also in the game's Mod Options.";
+        return "Left/Right: the button icons shown in the game, and A to confirm / B to cancel on Xbox and Switch "
+               "controllers (all episodes; also in the game's Mod Options). Press to remap any button for this "
+               "episode, controller and keyboard.";
     case R_DISC1:
     case R_DISC2: {
         int k = r == R_DISC2;
@@ -1391,6 +1395,9 @@ static void game_cards(int sel, float y)
 }
 
 static void addons_screen(void);
+static void controls_screen(void);
+static int ct_custom(int game);
+static void ct_path(int game, char *out, size_t n);
 static void install_addon(const char *archive);
 
 static int clamp_scale(int s) { return s < 1 ? 1 : s > 6 ? 6 : s; }
@@ -1458,7 +1465,8 @@ static int options(void)
                  448 * G.scale, scale_tag(G.scale));
         value_row(R_SCALE, sel, y, "Internal resolution", v, G.gl);
         y += ROW_STEP;
-        value_row(R_PAD, sel, y, "Controller", pad_names[pad_get()], 1);
+        snprintf(v, sizeof(v), "%s%s", pad_names[pad_get()], ct_custom(set.game) ? "  \xc2\xb7  custom buttons" : "");
+        value_row(R_PAD, sel, y, "Controller", v, 1);
         y += ROW_STEP;
         value_row(R_ADDONS, sel, y, "Add-ons", "Install or remove\xe2\x80\xa6", 1);
         y += ROW_STEP;
@@ -1584,7 +1592,14 @@ static int options(void)
             case R_RENDERER: G.gl = !G.gl; break;
             case R_DISPLAY: toggle_fullscreen(); break;
             case R_WIDE: G.widescreen = !G.widescreen; break;
-            case R_PAD: pad_layout = (pad_get() + d + 3) % 3; pad_save(); break;
+            case R_PAD:
+                if (act == A_OK)
+                    controls_screen();
+                else {
+                    pad_layout = (pad_get() + d + 3) % 3;
+                    pad_save();
+                }
+                break;
             case R_ADDONS:
                 if (act == A_OK)
                     addons_screen();
@@ -1675,6 +1690,8 @@ static void game_env(void)
     lp_mkdirs(v);
     snprintf(v, sizeof(v), "%s%c%s%cmod-options.dat", data_dir, LP_SEP, GI.id, LP_SEP);
     lp_setenv("XENO_MOD_OPTIONS", v);
+    ct_path(set.game, v, sizeof(v));
+    lp_setenv("XENO_PC_CONTROLS", v);
     if (!getenv("XENO_LAUNCHER_KEEP_TEXTURE_DIR")) {
         char t[LP_PATH], old[LP_PATH];
 
@@ -2128,6 +2145,425 @@ static void install_addon(const char *archive)
 }
 
 /* Add-ons: install a pack, or remove an installed one. */
+/* ---- Controls: free button mapping, per game ----
+ *
+ * The games read <data>/<ep>/controls.txt (XENO_PC_CONTROLS, pc_buttons.c):
+ * one line per PS2 button that differs from its default, "CROSS pad=b key=Z"
+ * (SDL controller button / trigger names and SDL scancode names). Defaults
+ * follow the Controller row's layout, so only changed fields are written and
+ * a later layout change still moves the untouched face buttons. */
+#define CT_N 16
+#define CT_LT 100
+#define CT_RT 101
+#define CT_NONE (-1)
+
+/* PS2 pad bits 0..15, as the games number them */
+static const char *const ct_ps2[CT_N] = {
+    "SELECT", "L3", "R3", "START", "UP", "RIGHT", "DOWN", "LEFT",
+    "L2", "R2", "L1", "R1", "TRIANGLE", "CIRCLE", "CROSS", "SQUARE",
+};
+static const char *const ct_ps2_label[CT_N] = {
+    "SELECT", "L3", "R3", "START", "Up", "Right", "Down", "Left",
+    "L2", "R2", "L1", "R1", "Triangle", "Circle", "Cross", "Square",
+};
+/* display order: face buttons, shoulders, sticks, Start/Select, D-pad */
+static const int ct_order[CT_N] = { 14, 13, 15, 12, 10, 11, 8, 9, 1, 2, 3, 0, 4, 6, 7, 5 };
+/* what each button does, per episode ("" when it has no use worth naming) */
+static const char *const ct_does[2][CT_N] = {
+    {   /* Episode I */
+        "Title: quit game \xc2\xb7 card game: help", "Not used", "Not used", "Pause \xc2\xb7 skip a cutscene (pause menu)",
+        "Menu cursor", "Menu cursor", "Menu cursor", "Menu cursor",
+        "Menus: page \xc2\xb7 minigames", "Walk (hold) \xc2\xb7 switch view", "Pick target \xc2\xb7 battle: change character",
+        "Pick target \xc2\xb7 battle: Boost", "Main menu \xc2\xb7 battle: attack", "Confirm, talk, examine \xc2\xb7 battle: attack",
+        "Cancel \xc2\xb7 battle: command menu", "Battle: attack \xc2\xb7 menus: extra command",
+    },
+    {   /* Episode II */
+        "", "", "", "Pause \xc2\xb7 menus: change leader",
+        "Menu cursor \xc2\xb7 switch pages", "Menu cursor \xc2\xb7 switch pages", "Menu cursor", "Menu cursor",
+        "", "", "Pick target \xc2\xb7 switch pages", "Pick target \xc2\xb7 switch pages",
+        "Main menu \xc2\xb7 battle", "Confirm, talk \xc2\xb7 battle", "Cancel, back", "Battle",
+    },
+};
+
+static int ct_pad[CT_N], ct_key[CT_N];
+
+static void ct_default_pad(int *out)
+{
+    static const int common[CT_N] = {
+        SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK,
+        SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+        SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT, CT_LT, CT_RT,
+        SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+        SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_X,
+    };
+
+    memcpy(out, common, sizeof(common));
+    if (pad_get() != 0) {       /* Xbox, Switch: A confirms (Circle), B cancels (Cross) */
+        out[13] = SDL_CONTROLLER_BUTTON_A;
+        out[14] = SDL_CONTROLLER_BUTTON_B;
+    }
+    if (pad_get() == 2) {       /* Switch, by label: X on top, Y on the left */
+        out[12] = SDL_CONTROLLER_BUTTON_X;
+        out[15] = SDL_CONTROLLER_BUTTON_Y;
+    }
+}
+
+static void ct_default_keys(int *out)
+{
+    static const int keys[CT_N] = {
+        SDL_SCANCODE_BACKSPACE, 0, 0, SDL_SCANCODE_RETURN, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT,
+        SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_Q, SDL_SCANCODE_W,
+        SDL_SCANCODE_S, SDL_SCANCODE_X, SDL_SCANCODE_Z, SDL_SCANCODE_A,
+    };
+
+    memcpy(out, keys, sizeof(keys));
+}
+
+static void ct_path(int game, char *out, size_t n)
+{
+    snprintf(out, n, "%s%c%s%ccontrols.txt", data_dir, LP_SEP, games[game].id, LP_SEP);
+}
+
+static const char *ct_pad_id(int p)
+{
+    return p == CT_LT ? "lefttrigger" : p == CT_RT ? "righttrigger" : p < 0 ? "none"
+         : SDL_GameControllerGetStringForButton((SDL_GameControllerButton)p);
+}
+
+static void ct_load(int game)
+{
+    char path[LP_PATH + 32], line[256];
+    FILE *f;
+
+    ct_default_pad(ct_pad);
+    ct_default_keys(ct_key);
+    ct_path(game, path, sizeof(path));
+    if (!(f = fopen(path, "r")))
+        return;
+    while (fgets(line, sizeof(line), f)) {
+        char name[32], *p;
+        int i;
+
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == '#' || sscanf(line, "%31s", name) != 1)
+            continue;
+        for (i = 0; i < CT_N && strcmp(name, ct_ps2[i]); i++)
+            ;
+        if (i == CT_N)
+            continue;
+        if ((p = strstr(line, "pad="))) {
+            char v[32];
+
+            if (sscanf(p + 4, "%31s", v) == 1) {
+                if (!strcmp(v, "none")) ct_pad[i] = CT_NONE;
+                else if (!strcmp(v, "lefttrigger")) ct_pad[i] = CT_LT;
+                else if (!strcmp(v, "righttrigger")) ct_pad[i] = CT_RT;
+                else if (SDL_GameControllerGetButtonFromString(v) != SDL_CONTROLLER_BUTTON_INVALID)
+                    ct_pad[i] = SDL_GameControllerGetButtonFromString(v);
+            }
+        }
+        if ((p = strstr(line, "key="))) {
+            p += 4;
+            if (!strcmp(p, "none")) ct_key[i] = 0;
+            else if (SDL_GetScancodeFromName(p) != SDL_SCANCODE_UNKNOWN) ct_key[i] = SDL_GetScancodeFromName(p);
+        }
+    }
+    fclose(f);
+}
+
+static void ct_save(int game)
+{
+    char path[LP_PATH + 32], dir[LP_PATH + 8];
+    int dp[CT_N], dk[CT_N];
+    FILE *f;
+
+    ct_default_pad(dp);
+    ct_default_keys(dk);
+    snprintf(dir, sizeof(dir), "%s%c%s", data_dir, LP_SEP, games[game].id);
+    lp_mkdirs(dir);
+    ct_path(game, path, sizeof(path));
+    if (!(f = fopen(path, "w")))
+        return;
+    fprintf(f, "# Button mapping (Settings > Controller in the launcher). Lines only for buttons that differ\n"
+               "# from the defaults: <PS2 button> pad=<SDL controller button> key=<SDL key name>\n");
+    for (int i = 0; i < CT_N; i++) {
+        if (ct_pad[i] == dp[i] && ct_key[i] == dk[i])
+            continue;
+        fprintf(f, "%s", ct_ps2[i]);
+        if (ct_pad[i] != dp[i])
+            fprintf(f, " pad=%s", ct_pad_id(ct_pad[i]));
+        if (ct_key[i] != dk[i])
+            fprintf(f, " key=%s", ct_key[i] ? SDL_GetScancodeName((SDL_Scancode)ct_key[i]) : "none");
+        fprintf(f, "\n");
+    }
+    fclose(f);
+}
+
+static int ct_custom(int game)
+{
+    int dp[CT_N], dk[CT_N];
+
+    ct_load(game);
+    ct_default_pad(dp);
+    ct_default_keys(dk);
+    return memcmp(dp, ct_pad, sizeof(dp)) || memcmp(dk, ct_key, sizeof(dk));
+}
+
+/* A controller control's name in the chosen layout's words. */
+static const char *ct_phys_label(int p)
+{
+    static const char *const names[3][15] = {
+        { "Cross", "Circle", "Square", "Triangle", "SELECT", "PS", "START", "L3", "R3", "L1", "R1",
+          "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" },
+        { "A", "B", "X", "Y", "View", "Guide", "Menu", "LS", "RS", "LB", "RB",
+          "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" },
+        { "A", "B", "X", "Y", "-", "Home", "+", "LS", "RS", "L", "R",
+          "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" },
+    };
+    int l = pad_get();
+
+    if (p == CT_LT) return l == 0 ? "L2" : l == 1 ? "LT" : "ZL";
+    if (p == CT_RT) return l == 0 ? "R2" : l == 1 ? "RT" : "ZR";
+    if (p >= 0 && p < 15) return names[l][p];
+    if (p >= 0) return SDL_GameControllerGetStringForButton((SDL_GameControllerButton)p);
+    return "none";
+}
+
+/* The controller control as a button glyph in the layout's style. */
+static void ct_badge(float x, float cy, int p)
+{
+    static const Col xb[4] = { { 110, 200, 80, 255 }, { 230, 80, 70, 255 }, { 80, 150, 240, 255 }, { 240, 200, 60, 255 } };
+    Col dark = { 30, 34, 44, 255 }, ring = { 90, 100, 125, 255 };
+    int l = pad_get();
+
+    if (p >= SDL_CONTROLLER_BUTTON_A && p <= SDL_CONTROLLER_BUTTON_Y) {
+        disc_shape(x + 15, cy, 15, ring);
+        disc_shape(x + 15, cy, 13, dark);
+        if (l == 0) {           /* PlayStation: the symbol in its colour */
+            static const Col ps[4] = { { 130, 160, 255, 255 }, { 255, 110, 120, 255 }, { 255, 140, 210, 255 },
+                                       { 90, 220, 170, 255 } };
+            Col c = ps[p];
+
+            if (p == SDL_CONTROLLER_BUTTON_A) {
+                text(x + 15, cy - 15, 26, 1, c, CENTER, "\xc3\x97");
+            } else if (p == SDL_CONTROLLER_BUTTON_B) {
+                disc_shape(x + 15, cy, 7.5f, c);
+                disc_shape(x + 15, cy, 5.2f, dark);
+            } else if (p == SDL_CONTROLLER_BUTTON_X) {
+                fill(x + 9, cy - 6, 12, 12, c);
+                fill(x + 11, cy - 4, 8, 8, dark);
+            } else {
+                SDL_Vertex v[3];
+                SDL_Color col = { c.r, c.g, c.b, c.a };
+                float px[3] = { x + 15, x + 22, x + 8 }, py[3] = { cy - 7, cy + 5.5f, cy + 5.5f };
+
+                for (int i = 0; i < 3; i++) {
+                    v[i].position.x = ox + px[i] * ui;
+                    v[i].position.y = oy + py[i] * ui;
+                    v[i].color = col;
+                    v[i].tex_coord.x = v[i].tex_coord.y = 0;
+                }
+                SDL_RenderGeometry(ren, NULL, v, 3, NULL, 0);
+            }
+        } else {
+            text(x + 15, cy - 13, 20, 1, l == 1 ? xb[p] : C_TEXT, CENTER, ct_phys_label(p));
+        }
+        return;
+    }
+    if (p == CT_NONE) {
+        text(x + 4, cy - 12, 18, 0, C_FAINT, LEFT, "none");
+        return;
+    }
+    {
+        const char *s = ct_phys_label(p);
+        float w = text_w(s, 18, 1) + 20;
+
+        fill(x, cy - 13, w, 26, ring);
+        fill(x + 1.5f, cy - 11.5f, w - 3, 23, dark);
+        text(x + w / 2, cy - 12, 18, 1, C_TEXT, CENTER, s);
+    }
+}
+
+static void ct_keycap(float x, float cy, int k)
+{
+    const char *s = k ? SDL_GetScancodeName((SDL_Scancode)k) : "none";
+    float w;
+
+    if (!k) {
+        text(x + 4, cy - 12, 18, 0, C_FAINT, LEFT, s);
+        return;
+    }
+    w = text_w(s, 18, 1) + 20;
+    fill(x, cy - 13, w, 26, (Col){ 60, 70, 100, 255 });
+    text(x + w / 2, cy - 12, 18, 1, C_TEXT, CENTER, s);
+}
+
+/* Waits for the new control: a controller button or trigger (col 0) or a
+ * key (col 1). Escape, or 8 seconds, cancels. Returns 1 with *out set. */
+static int ct_capture(int col, int ps2, int *out)
+{
+    Uint32 until = SDL_GetTicks() + 8000;
+    char msg[200];
+    SDL_Event e;
+
+    snprintf(msg, sizeof(msg), "%s for %s", col ? "Press a key" : "Press a controller button",
+             ct_ps2_label[ps2]);
+    for (;;) {
+        int d;
+
+        fill(240, 260, 800, 180, (Col){ 18, 24, 40, 250 });
+        fill(240, 260, 800, 2, C_ACCENT);
+        text(640, 300, 30, 1, C_TEXT, CENTER, msg);
+        text(640, 360, 20, 0, C_DIM, CENTER, col ? "Esc cancels" : "Esc on the keyboard, or waiting, cancels");
+        present();
+        d = script_action();    /* testing: "pad:<name>" or "key:<name>" in XENO_LAUNCHER_SCRIPT */
+        if (d >= 0) {
+            if (!col && !strncmp(script_word, "pad:", 4)) {
+                *out = !strcmp(script_word + 4, "lefttrigger") ? CT_LT : !strcmp(script_word + 4, "righttrigger") ? CT_RT
+                     : SDL_GameControllerGetButtonFromString(script_word + 4);
+                return *out != SDL_CONTROLLER_BUTTON_INVALID;
+            }
+            if (col && !strncmp(script_word, "key:", 4)) {
+                *out = SDL_GetScancodeFromName(script_word + 4);
+                return *out != SDL_SCANCODE_UNKNOWN;
+            }
+            return 0;
+        }
+        if ((Sint32)(SDL_GetTicks() - until) >= 0)
+            return 0;
+        if (!SDL_WaitEventTimeout(&e, 100))
+            continue;
+        if (e.type == SDL_QUIT)
+            return 0;
+        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+            if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)
+                return 0;
+            if (col) {
+                *out = e.key.keysym.scancode;
+                return 1;
+            }
+        }
+        if (!col && e.type == SDL_CONTROLLERBUTTONDOWN) {
+            *out = e.cbutton.button;
+            return 1;
+        }
+        if (!col && e.type == SDL_CONTROLLERAXISMOTION && e.caxis.value > 16000 &&
+            (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
+            *out = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? CT_LT : CT_RT;
+            return 1;
+        }
+    }
+}
+
+/* Waits until no controller button or trigger is held (so the press that
+ * opened the capture, or the captured one, does not act again). */
+static void ct_release(void)
+{
+    for (int t = 0; t < 100; t++) {
+        int held = 0;
+        SDL_Event e;
+
+        while (SDL_PollEvent(&e))
+            ;
+        for (int i = 0; i < 8; i++) {
+            if (!pads[i])
+                continue;
+            for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++)
+                held |= SDL_GameControllerGetButton(pads[i], (SDL_GameControllerButton)b);
+            held |= SDL_GameControllerGetAxis(pads[i], SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000;
+            held |= SDL_GameControllerGetAxis(pads[i], SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000;
+        }
+        if (!held)
+            return;
+        SDL_Delay(20);
+    }
+}
+
+static void controls_screen(void)
+{
+    int sel = 0, col = 0, game = set.game;
+    const int rows = CT_N + 2;          /* the buttons, Restore defaults, Back */
+
+    ct_load(game);
+    for (;;) {
+        char sub[120];
+        int act;
+
+        background();
+        nhits = 0;
+        snprintf(sub, sizeof(sub), "Controls  \xc2\xb7  %s  \xc2\xb7  %s icons", games[game].title, pad_names[pad_get()]);
+        header(sub);
+        text(84, 136, 17, 1, C_FAINT, LEFT, "WHAT IT DOES");
+        text(560, 136, 17, 1, C_FAINT, LEFT, "PS2 BUTTON");
+        text(730, 136, 17, 1, C_FAINT, LEFT, "CONTROLLER");
+        text(930, 136, 17, 1, C_FAINT, LEFT, "KEYBOARD");
+        for (int r = 0; r < rows; r++) {
+            float y = 162 + r * 27.5f, cy = y + 13;
+
+            if (r == sel)
+                fill(64, y - 1, 1152, 27, (Col){ 40, 70, 120, 200 });
+            hit(64, y - 1, 1152, 27, r);
+            if (r < CT_N) {
+                int i = ct_order[r];
+                const char *d = ct_does[game > 1 ? 1 : game][i];
+
+                text(84, y + 1, 19, r == sel, d[0] ? C_TEXT : C_FAINT, LEFT, d[0] ? d : "-");
+                text(560, y + 1, 19, 0, C_DIM, LEFT, ct_ps2_label[i]);
+                if (r == sel)
+                    fill(col ? 920 : 720, y + 1, 4, 23, C_ACCENT);
+                ct_badge(730, cy, ct_pad[i]);
+                ct_keycap(930, cy, ct_key[i]);
+            } else {
+                text(84, y + 1, 19, r == sel, r == CT_N ? C_WARN : C_TEXT, LEFT,
+                     r == CT_N ? "Restore defaults" : "Back");
+            }
+        }
+        footer(sel < CT_N ? "Change" : sel == CT_N ? "Restore" : "Back", "Back", NULL);
+        text(84, VH - 46, 18, 0, C_FAINT, LEFT,
+             sel < CT_N ? "Left/Right: controller or keyboard column. A button already in use is swapped."
+                        : sel == CT_N ? "Every button back to its default for this episode and layout." : "");
+        present();
+        act = poll_action(1000);
+        if (mouse_row >= 0) {
+            sel = mouse_row;
+            if (mouse_side)
+                col = mouse_side > 0;
+        }
+        mouse_row = -1;
+        mouse_side = 0;
+        switch (act) {
+        case A_UP: sel = sel ? sel - 1 : rows - 1; break;
+        case A_DOWN: sel = (sel + 1) % rows; break;
+        case A_LEFT: col = 0; break;
+        case A_RIGHT: col = 1; break;
+        case A_BACK: case A_QUIT: return;
+        case A_OK:
+            if (sel == CT_N) {
+                if (ask_yes_no("Restore defaults", "Put every button back to its default for this episode?", "Restore")) {
+                    ct_default_pad(ct_pad);
+                    ct_default_keys(ct_key);
+                    ct_save(game);
+                }
+            } else if (sel > CT_N) {
+                return;
+            } else {
+                int i = ct_order[sel], v, *m = col ? ct_key : ct_pad;
+
+                ct_release();
+                if (ct_capture(col, i, &v)) {
+                    for (int j = 0; j < CT_N; j++)      /* swap with the button that had it */
+                        if (j != i && m[j] == v)
+                            m[j] = m[i];
+                    m[i] = v;
+                    ct_save(game);
+                }
+                ct_release();
+            }
+            break;
+        }
+    }
+}
+
 static void addons_screen(void)
 {
     int sel = 0;
