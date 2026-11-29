@@ -69,13 +69,7 @@ release is checked for game bytes before it is published (see
    Desktop and Documents folders; Browse finds them anywhere. Episode II's disc
    2 is only needed when the story reaches it.
 4. Launch. Gamepad, keyboard and mouse all work in the launcher.
-5. Controls: the Controller row picks the button icons the games show
-   (PlayStation, Xbox or Nintendo Switch; Xbox and Switch confirm with A).
-   Press it to open the Controls screen: every PS2 button with what it does
-   in that episode, its original PS2 button and the controller button and key
-   it is on now. Pick one, press the new button or key (a button already in
-   use is swapped), or restore the defaults. Each episode keeps its own
-   mapping (`<data>/<ep>/controls.txt`), and the games' prompts follow it.
+5. Controls: see [Remapping controls](#remapping-controls) below.
 
 The first time Episode I is launched, the launcher converts its movies and
 streamed music into `mods/ep1/Original` (about 2 minutes and 6 GB), once.
@@ -83,6 +77,32 @@ streamed music into `mods/ep1/Original` (about 2 minutes and 6 GB), once.
 Needs a 64-bit Linux with OpenGL graphics. On NVIDIA laptops, also the 32-bit
 NVIDIA GL library (Pop!_OS/Ubuntu: `sudo apt install libnvidia-gl-<version>:i386`;
 the launcher tells you when it is missing).
+
+### Remapping controls
+
+Every button can be moved to another controller button, trigger or key, per
+episode, from the launcher:
+
+1. In the launcher, select the episode.
+2. Go to the **Controller** row. Left/Right changes the button icons the games
+   show (PlayStation, Xbox or Nintendo Switch).
+3. Press **A** (or Enter) on that row to open the **Controls** screen. It lists
+   the 16 PS2 buttons, each with what it does in that episode, its original
+   PS2 button, and the controller button and keyboard key it is on now.
+4. Pick a cell (Left/Right switches between the controller and keyboard
+   columns), press it, then press the new button, trigger or key. Esc, or
+   waiting a few seconds, cancels. If that button or key is already in use,
+   the two are swapped.
+5. **Restore defaults** puts everything back.
+
+Each episode keeps its own mapping, saved in
+`~/.local/share/xenosaga-pc/<ep1|ep2>/controls.txt`.
+
+Limitations for now:
+- Episode I's on-screen button prompts follow your mapping; Episode II's
+  still show the original buttons.
+- The analog sticks can't be remapped.
+- Remapping is done in the launcher; there is no remap screen inside the games.
 
 ### What you supply
 
