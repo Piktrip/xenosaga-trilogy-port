@@ -48,6 +48,7 @@
 
 typedef struct GameSet {
     int gl, widescreen, scale;
+    int movies_disc;            /* Episode I: play the movies from the disc, no copy in mods/Original */
     char disc[2][LP_PATH];
 } GameSet;
 
@@ -114,6 +115,8 @@ static void setting(const char *k, const char *v)
             g->widescreen = atoi(v) != 0;
         else if (!strcmp(k, "scale"))
             g->scale = atoi(v);
+        else if (!strcmp(k, "movies"))
+            g->movies_disc = !strcmp(v, "disc");
         else if (!strcmp(k, "disc1"))
             snprintf(g->disc[0], LP_PATH, "%s", v);
         else if (!strcmp(k, "disc2"))
@@ -246,6 +249,8 @@ static void save_settings(void)
         fprintf(f, "%s.renderer=%s\n%s.widescreen=%d\n%s.scale=%d\n%s.disc1=%s\n%s.disc2=%s\n", games[i].id,
                 g->gl ? "gl" : "software", games[i].id, g->widescreen, games[i].id, g->scale, games[i].id,
                 g->disc[0], games[i].id, g->disc[1]);
+        if (i == 0)
+            fprintf(f, "%s.movies=%s\n", games[i].id, g->movies_disc ? "disc" : "copy");
     }
     fclose(f);
     lp_replace(tmp, conf_file);
@@ -1170,6 +1175,26 @@ static int prepare(char *err, size_t errsize)
     }
     n = disc_media(&d, &files);
     disc_close(&d);
+    if (n > 0 && G.movies_disc) {      /* movies played from the disc: convert only the music */
+        int k = 0;
+
+        for (int i = 0; i < n; i++) {
+            if (files[i].kind == MEDIA_MOVIE || files[i].kind == MEDIA_MOVIE_IPU) {
+                char p[LP_PATH], part[LP_PATH + 16];
+
+                /* a copy cut short when this was switched off mid-way */
+                snprintf(p, sizeof(p), "%s%cOriginal%cmovies%c%s.mp4", mods_dir, LP_SEP, LP_SEP, LP_SEP,
+                         files[i].name);
+                snprintf(part, sizeof(part), "%s.part", p);
+                lp_remove(part);
+                snprintf(part, sizeof(part), "%s.ads.part", p);
+                lp_remove(part);
+                continue;
+            }
+            files[k++] = files[i];
+        }
+        n = k;
+    }
     if (n <= 0) {
         snprintf(err, errsize, "No movies or music found on the disc image.");
         return -1;
@@ -1238,7 +1263,7 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
+enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_MOVIES, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
 #define ROW_STEP 41
 
 static const char *scale_tag(int k)
@@ -1282,7 +1307,10 @@ static void draw_setup_panel(float x, float y, float w)
     bar = (float)s.fraction;
     fill(x, y + 40, w, 14, (Col){ 30, 38, 60, 255 });
     fill(x, y + 40, w * bar, 14, setup_state == 1 ? C_ACCENT : C_GOOD);
-    snprintf(line, sizeof(line), "Movies %d / %d", s.movies_done, s.movies_total);
+    if (G.movies_disc)
+        snprintf(line, sizeof(line), "Movies: disc");
+    else
+        snprintf(line, sizeof(line), "Movies %d / %d", s.movies_done, s.movies_total);
     text(x, y + 66, 19, 0, C_DIM, LEFT, line);
     snprintf(line, sizeof(line), "Music %d / %d", s.music_done, s.music_total);
     text(x + w, y + 66, 19, 0, C_DIM, RIGHT, line);
@@ -1299,8 +1327,10 @@ static void draw_setup_panel(float x, float y, float w)
         }
         text(x, y + 94, 19, 0, C_DIM, LEFT, line);
         text_wrap(x, y + 126, w, 18, C_FAINT,
-                  "Converting the disc's movies (MP4) and streamed music and voices (Ogg) into the mods "
-                  "folder. This happens once; Launch unlocks when it is done.");
+                  G.movies_disc ? "Converting the disc's streamed music and voices (Ogg) into the mods folder. "
+                                  "This happens once; Launch unlocks when it is done."
+                                : "Converting the disc's movies and streamed music and voices into the mods folder. "
+                                  "This happens once; Launch unlocks when it is done.");
     } else if (s.failed) {
         snprintf(line, sizeof(line), "%d file(s) could not be converted; the game plays those from the disc. "
                  "Details: %s", s.failed, log_path);
@@ -1322,6 +1352,12 @@ static const char *row_help(int r)
         return G.gl ? "OpenGL draws on the graphics card: sharp at high resolutions and fast. Recommended."
                     : "Software draws on the processor, exactly like the PS2 at its own resolution. "
                       "Use it if OpenGL does not start.";
+    case R_MOVIES:
+        return G.movies_disc
+                   ? "Nothing is copied: the game plays the movies from the disc image. Movies copied "
+                     "before stay in mods/Original/movies until you delete them."
+                   : "Copies the disc's movies to the mods folder once (about 5.7 GB). \"From the disc\" "
+                     "skips that to save space.";
     case R_DISPLAY:
         return "Fullscreen fills the screen. In the game, F11 or Alt+Enter switches between the two.";
     case R_WIDE:
@@ -1448,6 +1484,8 @@ static int row_visible(int r)
         return 0;
     if (r == R_DISC2 && GI.discs < 2)
         return 0;
+    if (r == R_MOVIES && set.game != 0)
+        return 0;
     return 1;
 }
 
@@ -1490,6 +1528,10 @@ static int options(void)
         snprintf(v, sizeof(v), "%s%s", pad_names[pad_get()], ct_custom(set.game) ? "  \xc2\xb7  custom buttons" : "");
         value_row(R_PAD, sel, y, "Controller", v, 1);
         y += ROW_STEP;
+        if (set.game == 0) {
+            value_row(R_MOVIES, sel, y, "Movies", G.movies_disc ? "From the disc" : "Copy to the mods folder", 1);
+            y += ROW_STEP;
+        }
         value_row(R_ADDONS, sel, y, "Add-ons", "Install or remove\xe2\x80\xa6", 1);
         y += ROW_STEP;
         value_row(R_SAVES, sel, y, "Saves", "Import from PCSX2\xe2\x80\xa6", 1);
@@ -1623,6 +1665,12 @@ static int options(void)
                     pad_layout = (pad_get() + d + 3) % 3;
                     pad_save();
                 }
+                break;
+            case R_MOVIES:
+                G.movies_disc = !G.movies_disc;
+                save_settings();
+                if (!disc_err[0][0])
+                    prepare(err, sizeof(err));
                 break;
             case R_ADDONS:
                 if (act == A_OK)
