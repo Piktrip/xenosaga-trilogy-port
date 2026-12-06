@@ -10,7 +10,7 @@
  * starts the game with them as environment variables. Gamepad (SDL game
  * controller), keyboard and mouse all work everywhere.
  *
- *   xenosaga-launcher [--auto] [disc.iso] [-- game command...]
+ *   xenosaga-launcher [--auto] [--game=ep1|ep2] [disc.iso...] [-- game command...]
  *
  * --auto starts the last-played game at once with the saved settings when
  * nothing needs doing. The games are xenosaga1 / xenosaga2 next to the launcher
@@ -3126,7 +3126,8 @@ int main(int argc, char **argv)
 {
     char err[300] = "";
     int auto_start = 0, go;
-    const char *iso_arg = NULL, *addon_arg = NULL;
+    const char *iso_arg[4], *addon_arg = NULL;
+    int n_iso = 0;
 
     paths();
     load_settings();
@@ -3149,16 +3150,17 @@ int main(int argc, char **argv)
                     set.game = g;
         } else if (argv[i][0] != '-' && lp_isfile(argv[i]) && addon_is_archive(argv[i])) {
             addon_arg = argv[i];
-        } else if (argv[i][0] != '-' && lp_isfile(argv[i])) {
-            iso_arg = argv[i];
+        } else if (argv[i][0] != '-' && lp_isfile(argv[i]) && n_iso < 4) {
+            iso_arg[n_iso++] = argv[i];
         }
     }
-    /* an .iso on the command line: the disc it is, of whichever game */
-    if (iso_arg)
+    /* .iso files on the command line (both of Episode II's discs, say): each is
+     * the disc it is, of whichever game */
+    for (int a = 0; a < n_iso; a++)
         for (int g = 0; g < 3; g++)
             for (int k = 0; k < games[g].discs; k++)
-                if (games[g].available && disc_ok_for(g, k, iso_arg, err, sizeof(err))) {
-                    snprintf(set.g[g].disc[k], LP_PATH, "%s", iso_arg);
+                if (games[g].available && disc_ok_for(g, k, iso_arg[a], err, sizeof(err))) {
+                    snprintf(set.g[g].disc[k], LP_PATH, "%s", iso_arg[a]);
                     if (k == 0)
                         set.game = g;
                 }
