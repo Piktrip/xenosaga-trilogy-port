@@ -1137,6 +1137,33 @@ static int read_source(const char *dir, char *out, size_t size)
     return 1;
 }
 
+/* The disc's media files the first-time setup converts: all of them, or only
+ * the music when the movies play from the disc. Both the setup screen and
+ * --auto go through here, so they agree on when the setup is done. */
+static int setup_media(DiscFile *files, int n)
+{
+    int k = 0;
+
+    if (n <= 0 || !G.movies_disc)
+        return n;
+    for (int i = 0; i < n; i++) {
+        if (files[i].kind == MEDIA_MOVIE || files[i].kind == MEDIA_MOVIE_IPU) {
+            char p[LP_PATH], part[LP_PATH + 16];
+
+            /* a copy cut short when this was switched off mid-way */
+            snprintf(p, sizeof(p), "%s%cOriginal%cmovies%c%s.mp4", mods_dir, LP_SEP, LP_SEP, LP_SEP,
+                     files[i].name);
+            snprintf(part, sizeof(part), "%s.part", p);
+            lp_remove(part);
+            snprintf(part, sizeof(part), "%s.ads.part", p);
+            lp_remove(part);
+            continue;
+        }
+        files[k++] = files[i];
+    }
+    return k;
+}
+
 /* Copies the loose files when needed and plans the conversion. Returns 0 on success. */
 static int prepare(char *err, size_t errsize)
 {
@@ -1175,26 +1202,7 @@ static int prepare(char *err, size_t errsize)
     }
     n = disc_media(&d, &files);
     disc_close(&d);
-    if (n > 0 && G.movies_disc) {      /* movies played from the disc: convert only the music */
-        int k = 0;
-
-        for (int i = 0; i < n; i++) {
-            if (files[i].kind == MEDIA_MOVIE || files[i].kind == MEDIA_MOVIE_IPU) {
-                char p[LP_PATH], part[LP_PATH + 16];
-
-                /* a copy cut short when this was switched off mid-way */
-                snprintf(p, sizeof(p), "%s%cOriginal%cmovies%c%s.mp4", mods_dir, LP_SEP, LP_SEP, LP_SEP,
-                         files[i].name);
-                snprintf(part, sizeof(part), "%s.part", p);
-                lp_remove(part);
-                snprintf(part, sizeof(part), "%s.ads.part", p);
-                lp_remove(part);
-                continue;
-            }
-            files[k++] = files[i];
-        }
-        n = k;
-    }
+    n = setup_media(files, n);
     if (n <= 0) {
         snprintf(err, errsize, "No movies or music found on the disc image.");
         return -1;
@@ -3197,6 +3205,7 @@ int main(int argc, char **argv)
                 disc_open(&d, G.disc[0], err, sizeof(err)) == 0) {
                 n = disc_media(&d, &files);
                 disc_close(&d);
+                n = setup_media(files, n);
             }
             ok = 0;
             if (n > 0) {
