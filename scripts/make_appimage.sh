@@ -96,7 +96,9 @@ if [ -n "${LANG_PACKS:-}" ]; then
         dst="$APPDIR/usr/share/xenosaga-pc/lang/$(basename "$pk")"
         mkdir -p "$dst"
         cp -r "$pk"/language.json "$pk"/strings.json "$pk"/files "$dst/"
-        [ -d "$pk/font" ] && cp -r "$pk/font" "$dst/"
+        for f in movies.json README.txt font; do
+            [ -e "$pk/$f" ] && cp -r "$pk/$f" "$dst/"
+        done
     done
 fi
 cp /usr/share/licenses/noto-fonts/LICENSE "$APPDIR/usr/share/doc/xenosaga-pc/NotoSans-LICENSE.txt" 2>/dev/null || true
