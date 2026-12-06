@@ -14,9 +14,20 @@
 # logs live in ~/.local/share/xenosaga-pc; mods in a "mods" folder next to the
 # AppImage, one folder per game (mods/ep1, mods/ep2; see their README).
 
+#
+# Started by RecompLauncher (recomplauncher.json, RECOMPLAUNCHER_DATA set),
+# everything above lives in that one folder instead: saves, settings
+# (config/), logs, the files copied from the disc and mods (mods/), so the
+# launcher can back them up, move them and keep them through updates.
+
 HERE="$(dirname "$(readlink -f "$0")")"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/xenosaga-pc"
-CONF="${XDG_CONFIG_HOME:-$HOME/.config}/xenosaga-pc"
+if [ -n "$RECOMPLAUNCHER_DATA" ]; then
+    DATA="$RECOMPLAUNCHER_DATA"
+    CONF="$RECOMPLAUNCHER_DATA/config"
+else
+    DATA="${XDG_DATA_HOME:-$HOME/.local/share}/xenosaga-pc"
+    CONF="${XDG_CONFIG_HOME:-$HOME/.config}/xenosaga-pc"
+fi
 mkdir -p "$DATA/game" "$CONF"
 
 fail() {
