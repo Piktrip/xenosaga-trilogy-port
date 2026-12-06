@@ -120,6 +120,9 @@ cp README.md "$APPDIR/usr/share/doc/xenosaga-pc/"
 
 # ---- AppRun, desktop entry, icon ----
 cp appimage/AppRun "$APPDIR/AppRun"; chmod +x "$APPDIR/AppRun"
+# RecompLauncher reads its setup (the discs, saves, settings) from
+# /recomplauncher.json inside the AppImage, so every release carries it.
+cp recomplauncher.json "$APPDIR/recomplauncher.json"
 cat > "$APPDIR/xenosaga-trilogy.desktop" <<EOS
 [Desktop Entry]
 Type=Application
