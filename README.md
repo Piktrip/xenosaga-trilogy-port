@@ -102,9 +102,10 @@ Every button can be moved to another controller button, trigger or key, per
 episode, from the launcher:
 
 1. In the launcher, select the episode.
-2. Go to the **Controller** row. Left/Right changes the button icons the games
-   show (PlayStation, Xbox or Nintendo Switch).
-3. Press **A** (or Enter) on that row to open the **Controls** screen. It lists
+2. Open **Controls** on the start page. (The button icons the games show,
+   PlayStation, Xbox or Nintendo Switch, are under **Settings → Controller**:
+   Left/Right changes them, and **A** or Enter there opens Controls too.)
+3. The **Controls** screen lists
    the 16 PS2 buttons, each with what it does in that episode, its original
    PS2 button, and the controller button and keyboard key it is on now.
 4. Pick a cell (Left/Right switches between the controller and keyboard
@@ -182,9 +183,9 @@ before writing anything.
 
 ### Updates
 
-At the top right of the launcher's settings is the version you are using. When
-a newer one is out on GitHub it turns green ("New version 0.1.8"); press it
-for the **Updates** screen:
+At the top right of the launcher's start page, next to Quit, is the version
+you are using. When a newer one is out on GitHub it turns green ("Version 0.1.8
+is out"); press it for the **Updates** screen:
 
 - **Update to version …** downloads the new AppImage, checks it against the
   size and SHA-256 that GitHub lists for it, and then swaps it in for the
@@ -261,11 +262,11 @@ The ports live in the decompilation repositories (one per game); this
 repository holds the launcher, the packaging and the update script, and
 takes each game from a branch of its repository (`games.conf`).
 
-Requirements (Arch names): `gcc-multilib lib32-sdl2 ninja python python-pillow
-noto-fonts ffmpeg`, plus appimagetool and its `runtime-x86_64`
-(`APPIMAGETOOL=`, `RUNTIME=`). Each game's decomp must have its matching PS2
-build (`build/`), made from your own disc's SLUS/OVL files as its README
-explains; the PC build reads symbols from it.
+Requirements (Arch names): `gcc-multilib lib32-sdl2 ninja python ffmpeg`,
+plus appimagetool and its `runtime-x86_64` (`APPIMAGETOOL=`, `RUNTIME=`). Each
+game's decomp must have its matching PS2 build (`build/`), made from your own
+disc's SLUS/OVL files as its README explains; the PC build reads symbols from
+it.
 
 ```bash
 scripts/update.sh             # merge each game's branch, build both, pack the AppImage
@@ -355,7 +356,9 @@ docs/            GitHub description texts
 THIRD-PARTY.md   bundled software and licences
 ```
 
-The launcher's font is Noto Sans (SIL Open Font License).
+The launcher's fonts are Inter and Cormorant Garamond (SIL Open Font License,
+`launcher/third_party/OFL-*.txt`); it draws them with stb_truetype and decodes
+its key art with stb_image (both public domain / MIT).
 
 ## License
 

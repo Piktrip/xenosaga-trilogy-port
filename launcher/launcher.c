@@ -40,7 +40,6 @@
 #include "addons.h"
 #include "mcimport.h"
 #include "update.h"
-#include "font_atlas.h"
 
 #ifndef XL_VERSION
 #define XL_VERSION "0.0.0-dev"
@@ -323,48 +322,146 @@ static void save_up_settings(void)
 
 static SDL_Window *win;
 static SDL_Renderer *ren;
-static SDL_Texture *atlas[2];   /* full size, half size */
 static float ui, ox, oy;        /* virtual 1280x720 -> window pixels */
 
 typedef struct Col { Uint8 r, g, b, a; } Col;
-static const Col C_TEXT = { 232, 236, 245, 255 }, C_DIM = { 150, 160, 185, 255 }, C_FAINT = { 95, 105, 130, 255 };
-static const Col C_ACCENT = { 92, 178, 255, 255 }, C_WARN = { 255, 190, 90, 255 }, C_BAD = { 255, 110, 110, 255 };
-static const Col C_GOOD = { 120, 220, 150, 255 };
+static const Col C_TEXT = { 238, 242, 250, 255 }, C_DIM = { 169, 179, 200, 255 }, C_FAINT = { 111, 122, 145, 255 };
+static Col C_ACCENT = { 98, 210, 255, 255 };    /* the chosen episode's colour (theme()) */
+static Col C_ACCENT_INK = { 3, 20, 29, 255 };   /* text on an accent fill */
+static const Col C_WARN = { 255, 191, 102, 255 }, C_BAD = { 255, 120, 120, 255 };
+static const Col C_GOOD = { 123, 227, 162, 255 };
+static const Col C_PANEL = { 10, 14, 24, 190 }, C_LINE = { 255, 255, 255, 31 };
 
-static void make_atlas(void)
+/* ---- text: Inter and Cormorant Garamond, rasterized at the size they are
+ * shown (stb_truetype), so every window size gets glyphs drawn 1:1. ---- */
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "third_party/stb_truetype.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#include "third_party/stb_image.h"
+#pragma GCC diagnostic pop
+#include "assets.h"
+
+/* text()'s style argument: 0 Inter, 1 Inter SemiBold, 2 Inter Bold, 3 the title face */
+enum { F_REG, F_SEMI, F_BOLD, F_TITLE, F_COUNT };
+static stbtt_fontinfo fonts[F_COUNT];
+
+typedef struct Glyph { unsigned int cp; short x, y, w, h, ox, oy; float adv; } Glyph;
+typedef struct Face { int font, px; float scale; Glyph *g; int ng, cap; } Face;
+
+#define ATLAS 2048
+#define MAX_FACES 40
+static Face faces[MAX_FACES];
+static int nfaces;
+static SDL_Texture *glyph_tex;
+static int pack_x, pack_y, pack_row;    /* shelf packer in glyph_tex */
+static float faces_ui;                  /* the ui scale the cache was made for */
+static Uint8 coverage_lut[256];
+
+static void fonts_init(void)
 {
-    static Uint8 px[FONT_ATLAS_W * FONT_ATLAS_H * 4];
-    static Uint8 half[(FONT_ATLAS_W / 2) * (FONT_ATLAS_H / 2) * 4];
+    static const unsigned char *const data[F_COUNT] = { asset_inter, asset_inter_semi, asset_inter_bold, asset_title };
 
-    for (int i = 0; i < FONT_ATLAS_W * FONT_ATLAS_H; i++) {
-        px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = 255;
-        px[4 * i + 3] = font_atlas[i];
-    }
-    for (int y = 0; y < FONT_ATLAS_H / 2; y++)
-        for (int x = 0; x < FONT_ATLAS_W / 2; x++) {
-            int s = font_atlas[(2 * y) * FONT_ATLAS_W + 2 * x] + font_atlas[(2 * y) * FONT_ATLAS_W + 2 * x + 1] +
-                    font_atlas[(2 * y + 1) * FONT_ATLAS_W + 2 * x] + font_atlas[(2 * y + 1) * FONT_ATLAS_W + 2 * x + 1];
-            Uint8 *o = half + 4 * (y * (FONT_ATLAS_W / 2) + x);
+    for (int i = 0; i < F_COUNT; i++)
+        stbtt_InitFont(&fonts[i], data[i], stbtt_GetFontOffsetForIndex(data[i], 0));
+    /* light text on a dark ground reads thin with linear coverage */
+    for (int i = 0; i < 256; i++)
+        coverage_lut[i] = (Uint8)(powf(i / 255.0f, 0.82f) * 255 + 0.5f);
+}
 
-            o[0] = o[1] = o[2] = 255;
-            o[3] = (Uint8)(s / 4);
-        }
-    atlas[0] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, FONT_ATLAS_W, FONT_ATLAS_H);
-    atlas[1] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, FONT_ATLAS_W / 2,
-                                 FONT_ATLAS_H / 2);
-    for (int i = 0; i < 2; i++) {
-        SDL_UpdateTexture(atlas[i], NULL, i ? half : px, (i ? FONT_ATLAS_W / 2 : FONT_ATLAS_W) * 4);
-        SDL_SetTextureBlendMode(atlas[i], SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(atlas[i], SDL_ScaleModeLinear);
+static void faces_flush(void)
+{
+    for (int i = 0; i < nfaces; i++)
+        free(faces[i].g);
+    nfaces = 0;
+    pack_x = pack_y = pack_row = 0;
+    if (!glyph_tex) {
+        glyph_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, ATLAS, ATLAS);
+        SDL_SetTextureBlendMode(glyph_tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(glyph_tex, SDL_ScaleModeNearest);
     }
 }
 
-static int glyph_index(unsigned int cp)
+static Face *face(int font, float size)
 {
-    for (int i = 0; i < FONT_GLYPHS; i++)
-        if (font_codepoints[i] == cp)
-            return i;
-    return '?' - 32;
+    int px = (int)(size * (ui > 0 ? ui : 1) + 0.5f);
+
+    if (px < 6)
+        px = 6;
+    if (ui != faces_ui) {               /* window resized: other pixel sizes now */
+        faces_flush();
+        faces_ui = ui;
+    }
+    for (int i = 0; i < nfaces; i++)
+        if (faces[i].font == font && faces[i].px == px)
+            return &faces[i];
+    if (nfaces == MAX_FACES)
+        faces_flush();
+    faces[nfaces] = (Face){ font, px, stbtt_ScaleForMappingEmToPixels(&fonts[font], (float)px), NULL, 0, 0 };
+    return &faces[nfaces++];
+}
+
+static const Glyph *glyph(Face *f, unsigned int cp)
+{
+    static Uint8 rgba[256 * 256 * 4], mono[256 * 256];
+    const stbtt_fontinfo *fi = &fonts[f->font];
+    int gi, adv, lsb, x0, y0, x1, y1, w, h;
+    Glyph *g;
+
+    for (int i = 0; i < f->ng; i++)
+        if (f->g[i].cp == cp)
+            return &f->g[i];
+    gi = stbtt_FindGlyphIndex(fi, (int)cp);
+    if (!gi && cp != ' ')
+        gi = stbtt_FindGlyphIndex(fi, '?');
+    if (f->ng == f->cap) {
+        Glyph *n = realloc(f->g, sizeof(*n) * (f->cap ? f->cap * 2 : 64));
+
+        if (!n)
+            return NULL;
+        f->g = n;
+        f->cap = f->cap ? f->cap * 2 : 64;
+    }
+    g = &f->g[f->ng];
+    stbtt_GetGlyphHMetrics(fi, gi, &adv, &lsb);
+    stbtt_GetGlyphBitmapBox(fi, gi, f->scale, f->scale, &x0, &y0, &x1, &y1);
+    w = x1 - x0;
+    h = y1 - y0;
+    *g = (Glyph){ cp, 0, 0, (short)w, (short)h, (short)x0, (short)y0, adv * f->scale };
+    if (w > 0 && h > 0 && w <= 254 && h <= 254) {
+        if (pack_x + w + 1 > ATLAS) {
+            pack_x = 0;
+            pack_y += pack_row + 1;
+            pack_row = 0;
+        }
+        if (pack_y + h + 1 > ATLAS) {   /* full: start over (the caller's face stays valid) */
+            for (int i = 0; i < nfaces; i++)
+                faces[i].ng = 0;
+            pack_x = pack_y = pack_row = 0;
+            g = &f->g[0];
+            *g = (Glyph){ cp, 0, 0, (short)w, (short)h, (short)x0, (short)y0, adv * f->scale };
+        }
+        stbtt_MakeGlyphBitmap(fi, mono, w, h, w, f->scale, f->scale, gi);
+        for (int i = 0; i < w * h; i++) {
+            rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = 255;
+            rgba[4 * i + 3] = coverage_lut[mono[i]];
+        }
+        SDL_UpdateTexture(glyph_tex, &(SDL_Rect){ pack_x, pack_y, w, h }, rgba, w * 4);
+        g->x = (short)pack_x;
+        g->y = (short)pack_y;
+        pack_x += w + 1;
+        if (h > pack_row)
+            pack_row = h;
+    } else {
+        g->w = g->h = 0;
+    }
+    return &f->g[f->ng++];
 }
 
 static unsigned int next_cp(const char **s)
@@ -382,71 +479,193 @@ static unsigned int next_cp(const char **s)
     return c;
 }
 
+static int style_font(int bold) { return bold < 0 || bold >= F_COUNT ? F_REG : bold; }
+
 /* Width of s at size (virtual pixels). */
 static float text_w(const char *s, float size, int bold)
 {
+    Face *f = face(style_font(bold), size);
     float w = 0;
 
-    while (*s)
-        w += font_glyphs[bold][glyph_index(next_cp(&s))][5] / 64.0f;
-    return w * size / FONT_SIZE;
+    while (*s) {
+        const Glyph *g = glyph(f, next_cp(&s));
+
+        if (g)
+            w += g->adv;
+    }
+    return w / (ui > 0 ? ui : 1);
 }
 
 enum { LEFT, CENTER, RIGHT };
 
-/* Draws s with its top at y (virtual); returns the width. */
+/* Draws s with its top at y (virtual); returns the width. The baseline sits
+ * a little more than one em below y, as the Noto atlas of the old launcher
+ * placed it, so every screen keeps its layout. */
 static float text(float x, float y, float size, int bold, Col c, int align, const char *s)
 {
-    float k = size / FONT_SIZE, w = text_w(s, size, bold);
-    int lvl = size * ui < FONT_SIZE * 0.55f;
-    SDL_Texture *t = atlas[lvl];
-    float ls = lvl ? 0.5f : 1.0f;
+    int font = style_font(bold);
+    Face *f = face(font, size);
+    float w = text_w(s, size, bold), pen, base;
 
     if (align == CENTER)
         x -= w / 2;
     else if (align == RIGHT)
         x -= w;
-    SDL_SetTextureColorMod(t, c.r, c.g, c.b);
-    SDL_SetTextureAlphaMod(t, c.a);
+    pen = ox + x * ui;
+    base = floorf(oy + (y + size * (font == F_TITLE ? 0.92f : 1.0f)) * ui + 0.5f);
+    SDL_SetTextureColorMod(glyph_tex, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(glyph_tex, c.a);
     while (*s) {
-        const short *g = font_glyphs[bold][glyph_index(next_cp(&s))];
-        SDL_Rect src = { (int)(g[0] * ls), (int)(g[1] * ls), (int)(g[2] * ls), (int)(g[3] * ls) };
-        SDL_FRect dst = { ox + (x + g[4] * k) * ui, oy + (y - 2 * k) * ui, g[2] * k * ui, g[3] * k * ui };
+        const Glyph *g = glyph(f, next_cp(&s));
 
-        if (g[2] > 4)
-            SDL_RenderCopyF(ren, t, &src, &dst);
-        x += g[5] / 64.0f * k;
+        if (!g)
+            continue;
+        if (g->w > 0) {
+            SDL_Rect src = { g->x, g->y, g->w, g->h };
+            SDL_Rect dst = { (int)floorf(pen + 0.5f) + g->ox, (int)base + g->oy, g->w, g->h };
+
+            SDL_RenderCopy(ren, glyph_tex, &src, &dst);
+        }
+        pen += g->adv;
     }
     return w;
 }
 
+/* ---- pictures: the episodes' key art, and a blurred copy for the screens
+ * behind the start page ---- */
+
+static SDL_Texture *art[3], *art_blur[3];
+static int art_w[3], art_h[3];
+static int bg_home;             /* background() draws the start page's sharp key art */
+
+static void box_blur(Uint8 *p, int w, int h, int r)
+{
+    Uint8 *tmp = malloc((size_t)w * h * 3);
+
+    if (!tmp)
+        return;
+    for (int pass = 0; pass < 3; pass++) {
+        for (int y = 0; y < h; y++)                     /* rows into tmp */
+            for (int c = 0; c < 3; c++) {
+                int sum = 0;
+
+                for (int x = -r; x <= r; x++)
+                    sum += p[(y * w + (x < 0 ? 0 : x >= w ? w - 1 : x)) * 3 + c];
+                for (int x = 0; x < w; x++) {
+                    int a = x - r, b = x + r + 1;
+
+                    tmp[(y * w + x) * 3 + c] = (Uint8)(sum / (2 * r + 1));
+                    sum += p[(y * w + (b >= w ? w - 1 : b)) * 3 + c] - p[(y * w + (a < 0 ? 0 : a)) * 3 + c];
+                }
+            }
+        for (int x = 0; x < w; x++)                     /* columns back into p */
+            for (int c = 0; c < 3; c++) {
+                int sum = 0;
+
+                for (int y = -r; y <= r; y++)
+                    sum += tmp[((y < 0 ? 0 : y >= h ? h - 1 : y) * w + x) * 3 + c];
+                for (int y = 0; y < h; y++) {
+                    int a = y - r, b = y + r + 1;
+
+                    p[(y * w + x) * 3 + c] = (Uint8)(sum / (2 * r + 1));
+                    sum += tmp[((b >= h ? h - 1 : b) * w + x) * 3 + c] - tmp[((a < 0 ? 0 : a) * w + x) * 3 + c];
+                }
+            }
+    }
+    free(tmp);
+}
+
+static void art_init(void)
+{
+    static const unsigned char *const data[3] = { asset_art_ep1, asset_art_ep2, asset_art_ep3 };
+    static const int len[3] = { asset_art_ep1_len, asset_art_ep2_len, asset_art_ep3_len };
+
+    for (int i = 0; i < 3; i++) {
+        int w, h, n;
+        Uint8 *p = stbi_load_from_memory(data[i], len[i], &w, &h, &n, 3);
+
+        if (!p)
+            continue;
+        if (!games[i].available)        /* an episode still to come: faded */
+            for (int k = 0; k < w * h; k++) {
+                Uint8 *q = p + 3 * k;
+                int l = (q[0] * 3 + q[1] * 6 + q[2]) / 10;
+
+                for (int c = 0; c < 3; c++)
+                    q[c] = (Uint8)((q[c] * 35 + l * 65) / 100 * 85 / 100);
+            }
+        art[i] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, w, h);
+        if (art[i]) {
+            SDL_UpdateTexture(art[i], NULL, p, w * 3);
+            SDL_SetTextureScaleMode(art[i], SDL_ScaleModeBest);
+        }
+        art_w[i] = w;
+        art_h[i] = h;
+        {   /* quarter size, blurred: drawn stretched it stays smooth */
+            int bw = w / 4, bh = h / 4;
+            Uint8 *b = malloc((size_t)bw * bh * 3);
+
+            if (b) {
+                for (int y = 0; y < bh; y++)
+                    for (int x = 0; x < bw; x++)
+                        for (int c = 0; c < 3; c++) {
+                            int s = 0;
+
+                            for (int yy = 0; yy < 4; yy++)
+                                for (int xx = 0; xx < 4; xx++)
+                                    s += p[((y * 4 + yy) * w + x * 4 + xx) * 3 + c];
+                            b[(y * bw + x) * 3 + c] = (Uint8)(s / 16);
+                        }
+                box_blur(b, bw, bh, 6);
+                art_blur[i] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, bw, bh);
+                if (art_blur[i]) {
+                    SDL_UpdateTexture(art_blur[i], NULL, b, bw * 3);
+                    SDL_SetTextureScaleMode(art_blur[i], SDL_ScaleModeBest);
+                }
+                free(b);
+            }
+        }
+        stbi_image_free(p);
+    }
+}
+
+/* The chosen episode's accent colour. */
+static void theme(void);
+
 /* Word-wrapped text in a column of width w; returns the height used. */
 static float wrap_max_y = 1e9f;    /* text_wrap stops above this line (long release notes) */
+static int wrap_dry;             /* text_wrap only measures */
 
+/* Wraps at spaces, or after a '/' (paths), or anywhere in a word too long for the line. */
 static float text_wrap(float x, float y, float w, float size, Col c, const char *s)
 {
     char line[512];
     float y0 = y, lh = size * 1.35f;
 
     while (*s && y + lh <= wrap_max_y) {
-        int n = 0, last_space = -1;
+        int n = 0, cut = -1;
 
         while (s[n] && s[n] != '\n' && n < (int)sizeof(line) - 1) {
             line[n] = s[n];
             line[n + 1] = 0;
-            if (s[n] == ' ')
-                last_space = n;
-            if (text_w(line, size, 0) > w && last_space > 0) {
-                n = last_space;
+            if (n > 0 && text_w(line, size, 0) > w) {
+                if (cut <= 0)
+                    cut = n;            /* nothing to break at: break here */
+                n = cut;
                 break;
             }
+            if (s[n] == ' ')
+                cut = n;
+            else if (s[n] == '/' && n > 0)
+                cut = n + 1;
             n++;
         }
         line[n] = 0;
-        text(x, y, size, 0, c, LEFT, line);
+        if (!wrap_dry)
+            text(x, y, size, 0, c, LEFT, line);
         y += lh;
         s += n;
-        if (*s == ' ' || *s == '\n')
+        if (*s == '\n' || *s == ' ')
             s++;
     }
     return y - y0;
@@ -502,27 +721,164 @@ static void disc_shape(float cx, float cy, float r, Col c)
     SDL_RenderGeometry(ren, NULL, v, 72, NULL, 0);
 }
 
+/* A rounded rectangle's outline, clockwise from the top-left corner's start:
+ * 4 corners of RR_SEG + 1 points each. */
+#define RR_SEG 6
+static int rr_path(float x, float y, float w, float h, float r, SDL_FPoint *p)
+{
+    static const float cx[4] = { 0, 1, 1, 0 }, cy[4] = { 0, 0, 1, 1 };
+    int n = 0;
+
+    if (r > w / 2)
+        r = w / 2;
+    if (r > h / 2)
+        r = h / 2;
+    if (r < 0)
+        r = 0;
+    for (int k = 0; k < 4; k++) {
+        float ccx = x + (cx[k] ? w - r : r), ccy = y + (cy[k] ? h - r : r);
+        float a0 = 3.14159265f * (1.0f + 0.5f * k);
+
+        for (int i = 0; i <= RR_SEG; i++) {
+            float a = a0 + 1.5707963f * i / RR_SEG;
+
+            p[n].x = ox + (ccx + cosf(a) * r) * ui;
+            p[n].y = oy + (ccy + sinf(a) * r) * ui;
+            n++;
+        }
+    }
+    return n;
+}
+
+static void vtx(SDL_Vertex *v, SDL_FPoint p, Col c)
+{
+    v->position = p;
+    v->color = (SDL_Color){ c.r, c.g, c.b, c.a };
+    v->tex_coord.x = v->tex_coord.y = 0;
+}
+
+static void rfill(float x, float y, float w, float h, float r, Col c)
+{
+    SDL_FPoint p[4 * (RR_SEG + 1)];
+    SDL_Vertex v[3 * 4 * (RR_SEG + 1)];
+    SDL_FPoint mid = { ox + (x + w / 2) * ui, oy + (y + h / 2) * ui };
+    int n = rr_path(x, y, w, h, r, p), k = 0;
+
+    for (int i = 0; i < n; i++) {
+        vtx(&v[k++], mid, c);
+        vtx(&v[k++], p[i], c);
+        vtx(&v[k++], p[(i + 1) % n], c);
+    }
+    SDL_RenderGeometry(ren, NULL, v, k, NULL, 0);
+}
+
+/* An outline t thick, drawn outside the rectangle (focus rings). */
+static void rring(float x, float y, float w, float h, float r, float t, Col c)
+{
+    SDL_FPoint a[4 * (RR_SEG + 1)], b[4 * (RR_SEG + 1)];
+    SDL_Vertex v[6 * 4 * (RR_SEG + 1)];
+    int n = rr_path(x - t, y - t, w + 2 * t, h + 2 * t, r + t, a), k = 0;
+
+    rr_path(x, y, w, h, r, b);
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+
+        vtx(&v[k++], a[i], c);
+        vtx(&v[k++], a[j], c);
+        vtx(&v[k++], b[i], c);
+        vtx(&v[k++], b[i], c);
+        vtx(&v[k++], a[j], c);
+        vtx(&v[k++], b[j], c);
+    }
+    SDL_RenderGeometry(ren, NULL, v, k, NULL, 0);
+}
+
+/* A rectangle in window pixels from colour a to colour b, left to right
+ * (vertical = 0) or top to bottom. */
+static void grad_px(float x, float y, float w, float h, Col a, Col b, int vertical)
+{
+    SDL_Vertex v[4];
+    int idx[6] = { 0, 1, 2, 2, 1, 3 };
+
+    vtx(&v[0], (SDL_FPoint){ x, y }, a);
+    vtx(&v[1], (SDL_FPoint){ x + w, y }, vertical ? a : b);
+    vtx(&v[2], (SDL_FPoint){ x, y + h }, vertical ? b : a);
+    vtx(&v[3], (SDL_FPoint){ x + w, y + h }, b);
+    SDL_RenderGeometry(ren, NULL, v, 4, idx, 6);
+}
+
+/* The panels and focus of the new look. */
+static void panel(float x, float y, float w, float h)
+{
+    rfill(x, y, w, h, 14, C_PANEL);
+    rring(x, y, w, h, 14, 1.0f / (ui > 0 ? ui : 1), C_LINE);
+}
+
+static void focus_ring(float x, float y, float w, float h, float r)
+{
+    rring(x, y, w, h, r, 2.5f, C_ACCENT);
+}
+
+/* The selection of a list row (every screen's lists). */
+static void sel_bar(float x, float y, float w, float h)
+{
+    rfill(x, y, w, h, 10, (Col){ 255, 255, 255, 26 });
+    focus_ring(x, y, w, h, 10);
+}
+
+static void art_cover(SDL_Texture *t, int tw, int th, int w, int h)
+{
+    float s = (float)w / tw > (float)h / th ? (float)w / tw : (float)h / th;
+    SDL_FRect d = { 0, 0, tw * s, th * s };
+
+    d.x = (w - d.w) * 0.70f;            /* keep the subject, right of centre, in view */
+    d.y = (h - d.h) * 0.5f;
+    SDL_RenderCopyF(ren, t, NULL, &d);
+}
+
 static void background(void)
 {
-    int w, h;
+    int w, h, g = set.game;
 
+    theme();
     SDL_GetRendererOutputSize(ren, &w, &h);
-    for (int i = 0; i < 32; i++) {
-        float t = i / 31.0f;
-        SDL_Rect r = { 0, h * i / 32, w, h / 32 + 2 };
-
-        SDL_SetRenderDrawColor(ren, (Uint8)(10 + 10 * t), (Uint8)(14 + 14 * t), (Uint8)(28 + 30 * t), 255);
-        SDL_RenderFillRect(ren, &r);
-    }
     ui = (float)w / VW < (float)h / VH ? (float)w / VW : (float)h / VH;
     ox = (w - VW * ui) / 2;
     oy = (h - VH * ui) / 2;
+    SDL_SetRenderDrawColor(ren, 5, 7, 13, 255);
+    SDL_RenderClear(ren);
+    if (bg_home && art[g]) {
+        Col dark = { 4, 6, 12, 245 }, mid = { 4, 6, 12, 200 }, clear = { 4, 6, 12, 0 };
+
+        art_cover(art[g], art_w[g], art_h[g], w, h);
+        /* the left third stays quiet for the text, the bottom for the tiles and hints */
+        grad_px(0, 0, w * 0.36f, h, dark, mid, 0);
+        grad_px(w * 0.36f, 0, w * 0.30f + 1, h, mid, clear, 0);
+        grad_px(0, h * 0.62f, w, h * 0.38f + 1, (Col){ 4, 6, 12, 0 }, (Col){ 4, 6, 12, 235 }, 1);
+    } else if (art_blur[g]) {
+        art_cover(art_blur[g], art_w[g] / 4, art_h[g] / 4, w, h);
+        SDL_SetRenderDrawColor(ren, 4, 6, 12, 200);
+        SDL_RenderFillRect(ren, NULL);
+    }
+    bg_home = 0;                        /* one frame at a time: the start page asks each frame */
+}
+
+static void theme(void)
+{
+    static const Col acc[3] = { { 98, 210, 255, 255 }, { 255, 138, 76, 255 }, { 232, 207, 148, 255 } };
+    static const Col ink[3] = { { 3, 20, 29, 255 }, { 31, 10, 2, 255 }, { 29, 22, 6, 255 } };
+
+    C_ACCENT = acc[set.game];
+    C_ACCENT_INK = ink[set.game];
 }
 
 /* ---- input ---- */
 
 enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_START, A_QUIT };
 static int using_pad;           /* last input came from a gamepad: show its buttons */
+enum { PAD_XBOX, PAD_PS, PAD_SWITCH };
+static int pad_kind;            /* the last controller used: its button pictures */
+static int shoulder;            /* the last Left/Right came from LB/RB, Q/E or Page Up/Down */
 static char dropped_file[LP_PATH];  /* a file dropped on the window (add-on pack) */
 
 typedef struct Hit { SDL_FRect r; int row; } Hit;
@@ -598,12 +954,32 @@ static void toggle_fullscreen(void);
  * back as A_OK / A_LEFT / A_RIGHT with mouse_row set. */
 static int script_action(void);
 
+static int poll_action_once(int timeout);
+
+/* Quitting sticks: every screen then sees A_QUIT until the launcher is out
+ * of all of them, whichever of them would only have closed itself. */
 static int poll_action(int timeout)
+{
+    static int quitting;
+    int a;
+
+    if (quitting) {
+        SDL_Delay(10);
+        return A_QUIT;
+    }
+    a = poll_action_once(timeout);
+    quitting = a == A_QUIT;
+    return a;
+}
+
+static int poll_action_once(int timeout)
 {
     SDL_Event e;
     Uint32 now;
-    int d = script_action();
+    int d;
 
+    shoulder = 0;
+    d = script_action();
     if (d >= 0) {
         SDL_Delay(d == A_NONE ? 300 : 30);
         while (SDL_PollEvent(&e))
@@ -634,8 +1010,14 @@ static int poll_action(int timeout)
                         pads[i] = NULL;
                     }
                 break;
-            case SDL_CONTROLLERBUTTONDOWN:
+            case SDL_CONTROLLERBUTTONDOWN: {
+                SDL_GameController *gc = SDL_GameControllerFromInstanceID(e.cbutton.which);
+                SDL_GameControllerType t = gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_UNKNOWN;
+
                 using_pad = 1;
+                pad_kind = t == SDL_CONTROLLER_TYPE_PS3 || t == SDL_CONTROLLER_TYPE_PS4 || t == SDL_CONTROLLER_TYPE_PS5
+                               ? PAD_PS
+                           : t == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO ? PAD_SWITCH : PAD_XBOX;
                 switch (e.cbutton.button) {
                 case SDL_CONTROLLER_BUTTON_A: return A_OK;
                 case SDL_CONTROLLER_BUTTON_B: return A_BACK;
@@ -644,10 +1026,11 @@ static int poll_action(int timeout)
                 case SDL_CONTROLLER_BUTTON_DPAD_DOWN: held_dir = A_DOWN; held_next = SDL_GetTicks() + 400; return A_DOWN;
                 case SDL_CONTROLLER_BUTTON_DPAD_LEFT: held_dir = A_LEFT; held_next = SDL_GetTicks() + 400; return A_LEFT;
                 case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: held_dir = A_RIGHT; held_next = SDL_GetTicks() + 400; return A_RIGHT;
-                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return A_LEFT;
-                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return A_RIGHT;
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: shoulder = -1; return A_LEFT;
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: shoulder = 1; return A_RIGHT;
                 }
                 break;
+            }
             case SDL_CONTROLLERAXISMOTION:
                 if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
                     d = stick_dir();
@@ -675,6 +1058,8 @@ static int poll_action(int timeout)
                     }
                     return A_OK;
                 case SDLK_ESCAPE: case SDLK_BACKSPACE: return A_BACK;
+                case SDLK_q: case SDLK_PAGEUP: shoulder = -1; return A_LEFT;
+                case SDLK_e: case SDLK_PAGEDOWN: shoulder = 1; return A_RIGHT;
                 case SDLK_F11: toggle_fullscreen(); return A_NONE;
                 }
                 break;
@@ -727,45 +1112,97 @@ static void toggle_fullscreen(void)
     SDL_SetWindowFullscreen(win, set.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 }
 
-/* Footer with the buttons that do something here. */
+#define ROW_X 72
+#define ROW_W 700
+
+/* ---- the controller's buttons in the hint bar ---- */
+
+static const char *footer_lr;   /* LB/RB label in the hint bar, NULL = none */
+
+/* A button picture centred at cx, cy (virtual); kind: 0 confirm, 1 back,
+ * 2 start, 3 previous, 4 next. Returns its width. */
+static float button_glyph(float x, float cy, int kind)
+{
+    static const char *const keys[5] = { "Enter", "Esc", "Enter", "Q", "E" };
+    static const char *const xb[5] = { "A", "B", "\xe2\x89\xa1", "LB", "RB" };
+    static const char *const ps[5] = { "", "", "Options", "L1", "R1" };
+    static const char *const sw[5] = { "B", "A", "+", "L", "R" };
+    Col cap = { 255, 255, 255, 40 };
+    const char *k;
+    float w;
+
+    if (!using_pad) {
+        k = keys[kind];
+        w = text_w(k, 14, 1) + 16;
+        if (w < 28)
+            w = 28;
+        rfill(x, cy - 13, w, 26, 6, cap);
+        text(x + w / 2, cy - 9, 14, 1, C_TEXT, CENTER, k);
+        return w;
+    }
+    k = pad_kind == PAD_PS ? ps[kind] : pad_kind == PAD_SWITCH ? sw[kind] : xb[kind];
+    if (kind <= 1) {            /* face buttons: a round cap */
+        rfill(x, cy - 13, 26, 26, 13, cap);
+        if (pad_kind == PAD_PS && kind == 0) {
+            text(x + 13, cy - 13, 22, 1, C_TEXT, CENTER, "\xc3\x97");
+        } else if (pad_kind == PAD_PS) {
+            rring(x + 8, cy - 5, 10, 10, 5, 2, C_TEXT);
+        } else {
+            text(x + 13, cy - 9, 14, 2, C_TEXT, CENTER, k);
+        }
+        return 26;
+    }
+    if (kind == 2 && pad_kind == PAD_XBOX) {    /* the Menu button: three lines */
+        rfill(x, cy - 13, 26, 26, 13, cap);
+        for (int i = -1; i <= 1; i++)
+            rfill(x + 8, cy - 1 + i * 4.5f, 10, 2, 1, C_TEXT);
+        return 26;
+    }
+    w = text_w(k, 13, 2) + 14;
+    rfill(x, cy - 13, w, 26, 6, cap);
+    text(x + w / 2, cy - 8, 13, 2, C_TEXT, CENTER, k);
+    return w;
+}
+
+/* The hint bar: the buttons that do something here. */
 static void footer(const char *ok, const char *back, const char *start)
 {
-    float x = VW - 60;
-    struct { const char *pad, *key, *label; Col c; } b[3] = {
-        { "A", "Enter", ok, C_GOOD }, { "B", "Esc", back, C_BAD }, { "\xe2\x89\xa1", "", start, C_ACCENT } };
+    float x = ROW_X, cy = VH - 28;
+    struct { int kind; const char *label; } b[5] = { { 0, ok }, { 1, back }, { 3, footer_lr }, { 2, start } };
 
-    fill(0, VH - 64, VW, 1, (Col){ 60, 70, 100, 255 });
-    for (int i = 2; i >= 0; i--) {
-        const char *k;
-        float w;
+    {   /* the bar spans the window, also beside the 16:9 area */
+        int ww, wh;
+        SDL_FRect bar;
 
+        SDL_GetRendererOutputSize(ren, &ww, &wh);
+        bar = (SDL_FRect){ 0, oy + (VH - 56) * ui, (float)ww, wh - (oy + (VH - 56) * ui) };
+        SDL_SetRenderDrawColor(ren, 4, 6, 12, 150);
+        SDL_RenderFillRectF(ren, &bar);
+        bar.h = 1;
+        SDL_SetRenderDrawColor(ren, C_LINE.r, C_LINE.g, C_LINE.b, C_LINE.a);
+        SDL_RenderFillRectF(ren, &bar);
+    }
+    for (int i = 0; i < 4; i++) {
         if (!b[i].label)
             continue;
-        if (i == 2 && !using_pad)
+        if (b[i].kind == 2 && !using_pad)
             continue;           /* Start has no key of its own */
-        x -= text_w(b[i].label, 22, 0);
-        text(x, VH - 46, 22, 0, C_DIM, LEFT, b[i].label);
-        x -= 12;
-        k = using_pad ? (i == 2 ? "Start" : b[i].pad) : b[i].key;
-        if (using_pad && i < 2) {
-            disc_shape(x - 15, VH - 32, 15, b[i].c);
-            text(x - 15, VH - 46, 21, 1, (Col){ 15, 20, 35, 255 }, CENTER, k);
-            x -= 30;
-        } else {
-            w = text_w(k, 19, 1) + 18;
-            fill(x - w, VH - 47, w, 30, (Col){ 60, 70, 100, 255 });
-            text(x - w / 2, VH - 44, 19, 1, C_TEXT, CENTER, k);
-            x -= w;
-        }
-        x -= 34;
+        x += button_glyph(x, cy, b[i].kind) + 4;
+        if (b[i].kind == 3)
+            x += button_glyph(x, cy, 4) + 4;
+        x += 6;
+        text(x, cy - 10, 16, 0, C_DIM, LEFT, b[i].label);
+        x += text_w(b[i].label, 16, 0) + 28;
     }
 }
 
 static void header(const char *sub)
 {
-    text(72, 44, 54, 1, C_TEXT, LEFT, "XENOSAGA");
-    text(72 + text_w("XENOSAGA", 54, 1) + 18, 64, 28, 0, C_ACCENT, LEFT, GI.roman);
-    text(74, 108, 21, 0, C_DIM, LEFT, sub);
+    char t[64];
+
+    snprintf(t, sizeof(t), "Xenosaga %s", GI.title);
+    text(ROW_X, 34, 46, F_TITLE, C_TEXT, LEFT, t);
+    text(ROW_X + 2, 92, 17, 0, C_DIM, LEFT, sub);
 }
 
 /* Testing: XENO_LAUNCHER_SHOT_DIR=<dir> saves every shown frame as
@@ -818,6 +1255,15 @@ static int script_action(void)
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (!strcmp(word, names[i].name))
             return names[i].act;
+    /* testing the shoulder buttons and each controller's button pictures */
+    if (!strcmp(word, "lb") || !strcmp(word, "rb")) {
+        shoulder = word[0] == 'l' ? -1 : 1;
+        return shoulder < 0 ? A_LEFT : A_RIGHT;
+    }
+    if (!strcmp(word, "xbox") || !strcmp(word, "ps") || !strcmp(word, "switch")) {
+        using_pad = 1;
+        pad_kind = word[0] == 'x' ? PAD_XBOX : word[0] == 'p' ? PAD_PS : PAD_SWITCH;
+    }
     return A_NONE;
 }
 
@@ -984,7 +1430,7 @@ reload:
             char label[300];
 
             if (i == sel)
-                fill(64, y - 4, 820, 46, (Col){ 40, 70, 120, 200 });
+                sel_bar(64, y - 4, 820, 46);
             if (ents[i].is_dir == 2)
                 snprintf(label, sizeof(label), "\xe2\x86\x90 Up one folder");
             else
@@ -1001,7 +1447,9 @@ reload:
                                     "Folders, .zip and .7z files are shown."
                                   : "Pick the .iso of your own disc. Folders and .iso files are shown.");
         if (!places) {
-            fill(920, 330, 300, 46, sel == n ? (Col){ 40, 70, 120, 200 } : (Col){ 30, 38, 60, 255 });
+            rfill(920, 330, 300, 46, 12, (Col){ 255, 255, 255, sel == n ? 34 : 16 });
+            if (sel == n)
+                focus_ring(920, 330, 300, 46, 12);
             text(1070, 340, 22, 0, C_TEXT, CENTER, "Places\xe2\x80\xa6");
             hit(920, 330, 300, 46, n);
         }
@@ -1136,7 +1584,7 @@ static int choose_disc(const char *why)
             const char *label = i < ncands ? base_name(cands[i]) : i == ncands ? "Browse for the .iso\xe2\x80\xa6" : "Back";
 
             if (i == sel)
-                fill(64, y - 6, 820, 52, (Col){ 40, 70, 120, 200 });
+                sel_bar(64, y - 6, 820, 52);
             text(84, y + 2, 26, i == sel, i < ncands ? C_ACCENT : C_TEXT, LEFT, label);
             hit(64, y - 6, 820, 52, i);
         }
@@ -1336,8 +1784,10 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_UPDATE, R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_MOVIES, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
+enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_MOVIES, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH,
+       R_QUIT, R_COUNT };
 #define ROW_STEP 41
+static float row_h = 38;        /* height of a row's highlight */
 
 static const char *scale_tag(int k)
 {
@@ -1463,129 +1913,52 @@ static const char *row_help(int r)
     case R_LAUNCH:
         if (disc_err[0][0])
             return GI.discs > 1 ? "Choose the disc 1 image first." : "Choose the disc image first.";
-        if (launch_ready() && set.up_play[0] && !updates_off()) {
-            char pv[64];
-
-            up_asset_version(set.up_play, pv, sizeof(pv));
-            snprintf(h, sizeof(h), "Start the game with these settings, in version %s (chosen in Updates).", pv);
-            return h;
-        }
         return launch_ready() ? "Start the game with these settings. They are remembered."
                               : "Waiting for the first-time setup to finish.";
     case R_QUIT:
         return "Close the launcher.";
-    case R_UPDATE: {
-        const UpRelease *nw = up_newer(set.up_tests);
-        int st = up_check_state();
-
-        if (set.up_play[0] && !nw) {
-            char pv[64];
-
-            up_asset_version(set.up_play, pv, sizeof(pv));
-            snprintf(h, sizeof(h), "Launch starts the game of version %s, chosen in Updates (this launcher is %s). "
-                     "Press to switch versions.", pv, up_version());
-        } else if (nw)
-            snprintf(h, sizeof(h), "Version %s is out (this is %s). Press to see what is new and update. Your "
-                     "settings, saves and add-ons stay as they are.", nw->version, up_version());
-        else if (st == UP_BUSY)
-            snprintf(h, sizeof(h), "Checking GitHub for a newer version\xe2\x80\xa6");
-        else if (st == UP_DONE)
-            snprintf(h, sizeof(h), "This is the newest version (%s). Press to switch to another version.", up_version());
-        else if (st == UP_FAILED)
-            snprintf(h, sizeof(h), "Could not check for a new version: %s Press to try again.", up_check_error());
-        else
-            snprintf(h, sizeof(h), "Version %s. Press to check for a new version or switch to another one.", up_version());
-        return h;
-    }
     }
     return "";
 }
 
+/* A settings row: label left, value right, ‹ › when Left/Right change it. */
 static void value_row(int r, int sel, float y, const char *label, const char *value, int enabled)
 {
-    Col lc = enabled ? (r == sel ? C_TEXT : C_DIM) : C_FAINT, vc = enabled ? C_TEXT : C_FAINT;
-    float vx = 820;
+    Col lc = enabled ? C_TEXT : C_FAINT, vc = enabled ? C_TEXT : C_FAINT;
+    float vx = ROW_X + ROW_W - 20, h = row_h;
     int is_disc = r == R_DISC1 || r == R_DISC2;
 
     if (is_disc && disc_err[r == R_DISC2][0] && enabled)
         vc = r == R_DISC2 ? C_WARN : C_BAD;
-    if (r == sel) {
-        fill(64, y - 5, 800, 38, (Col){ 40, 70, 120, 200 });
-        fill(64, y - 5, 5, 38, C_ACCENT);
-    }
-    text(90, y, 24, r == sel, lc, LEFT, label);
+    if (r == sel)
+        sel_bar(ROW_X, y, ROW_W, h);
+    else
+        rfill(ROW_X, y, ROW_W, h, 10, (Col){ 255, 255, 255, 10 });
+    text(ROW_X + 20, y + h / 2 - 11, 19, 1, lc, LEFT, label);
     if (value) {
         char fit[256];
-        float w, room = vx - 28 - 110 - text_w(label, 24, 1);
-        int arrows = enabled && !is_disc && r != R_ADDONS && r != R_SAVES;
+        float room = ROW_W - 80 - text_w(label, 19, 1);
+        int arrows = enabled && !is_disc;
+        Col ac = r == sel ? C_ACCENT : C_FAINT;
 
         snprintf(fit, sizeof(fit), "%s", value);
-        while (strlen(fit) > 4 && text_w(fit, 23, 0) > room)        /* too long: cut, end with ... */
+        while (strlen(fit) > 4 && text_w(fit, 18, 0) > room)        /* too long: cut, end with ... */
             memcpy(fit + strlen(fit) - 4, "...", 4);
-        w = text_w(fit, 23, 0);
-        text(arrows ? vx - 28 : vx, y + 1, 23, 0, vc, RIGHT, fit);
         if (arrows) {
-            tri(vx - 28 - w - 22, y + 17, 13, 0, r == sel ? C_ACCENT : C_FAINT);
-            tri(vx - 4, y + 17, 13, 1, r == sel ? C_ACCENT : C_FAINT);
+            float w = text_w(fit, 18, 0);
+
+            text(vx, y + h / 2 - 12, 20, 1, ac, RIGHT, "\xe2\x80\xba");
+            text(vx - 22, y + h / 2 - 10, 18, 0, vc, RIGHT, fit);
+            text(vx - 34 - w, y + h / 2 - 12, 20, 1, ac, RIGHT, "\xe2\x80\xb9");
+        } else {
+            text(vx, y + h / 2 - 10, 18, 0, vc, RIGHT, fit);
         }
     }
-    hit(64, y - 5, 800, 38, r);
+    hit(ROW_X, y, ROW_W, h, r);
 }
 
-/* Top right: this version, or the new one when there is one. */
-static void update_pill(int sel)
-{
-    const UpRelease *nw = up_newer(set.up_tests);
-    float w = 340, h = 56, x = VW - 64 - w, y = 44;
-    int focus = sel == R_UPDATE;
-    char v[120];
-    Col bg = focus ? C_ACCENT : nw ? (Col){ 30, 80, 60, 255 } : (Col){ 30, 38, 60, 255 };
-    Col fg = focus ? (Col){ 10, 20, 40, 255 } : nw ? C_GOOD : C_DIM;
-
-    fill(x, y, w, h, bg);
-    if (nw && !focus)
-        fill(x, y, 5, h, C_GOOD);
-    if (nw) {
-        snprintf(v, sizeof(v), "New version %s", nw->version);
-    } else if (set.up_play[0]) {
-        char pv[64];
-
-        up_asset_version(set.up_play, pv, sizeof(pv));
-        snprintf(v, sizeof(v), "Playing version %s", pv);
-    } else {
-        snprintf(v, sizeof(v), "Version %s", up_version());
-    }
-    text(x + w / 2, y + 4, 23, focus || nw, fg, CENTER, v);
-    text(x + w / 2, y + 31, 17, 0, focus ? fg : C_FAINT, CENTER,
-         nw ? "Press to update" : up_check_state() == UP_BUSY ? "Checking for updates\xe2\x80\xa6" : "Updates and versions");
-    hit(x, y, w, h, R_UPDATE);
-}
-
-/* The game picker: one card per episode; a game that is not available says "Coming soon", Episode III
- * (playable but young) says "Early port". */
-static void game_cards(int sel, float y)
-{
-    float x = 64, w = 260, gap = 10;
-
-    for (int i = 0; i < 3; i++, x += w + gap) {
-        int cur = i == set.game, focus = sel == R_GAME && cur;
-        Col bg = !games[i].available ? (Col){ 22, 27, 44, 255 }
-                 : cur ? (focus ? C_ACCENT : (Col){ 40, 70, 120, 230 }) : (Col){ 30, 38, 60, 255 };
-        Col fg = !games[i].available ? C_FAINT : focus ? (Col){ 10, 20, 40, 255 } : cur ? C_TEXT : C_DIM;
-
-        fill(x, y, w, 64, bg);
-        if (cur && !focus)
-            fill(x, y + 60, w, 4, C_ACCENT);
-        text(x + 18, y + (games[i].available && i != 2 ? 16 : 6), 26, cur, fg, LEFT, games[i].title);
-        if (!games[i].available)
-            text(x + 18, y + 36, 19, 0, C_WARN, LEFT, "Coming soon");
-        else if (i == 2)
-            text(x + 18, y + 36, 19, 0, focus ? fg : C_WARN, LEFT, "Early port  \xc2\xb7  2 discs");
-        else if (games[i].discs > 1)
-            text(x + w - 16, y + 22, 18, 0, focus ? fg : C_FAINT, RIGHT, "2 discs");
-        hit(x, y, w, 64, 100 + i);
-    }
-}
+static const char *const game_sub[3] = { "Der Wille zur Macht", "Jenseits von Gut und B\xc3\xb6se",
+                                         "Also sprach Zarathustra" };
 
 static void addons_screen(void);
 static int updates_screen(void);
@@ -1626,8 +1999,6 @@ static int updates_off(void)
 
 static int row_visible(int r)
 {
-    if (r == R_UPDATE && updates_off())
-        return 0;
     if (r == R_SCALE && !G.gl)
         return 0;
     if (r == R_DISC2 && GI.discs < 2)
@@ -1637,17 +2008,345 @@ static int row_visible(int r)
     return 1;
 }
 
+/* ---- small line icons (the start page's tiles) ---- */
+
+static void icon(int kind, float x, float y, Col c)
+{
+    float t = 2.0f;
+
+    switch (kind) {
+    case 0:     /* settings: a ring with a dot */
+        rring(x + 5, y + 5, 16, 16, 8, t, c);
+        rfill(x + 10, y + 10, 6, 6, 3, c);
+        for (int i = 0; i < 8; i++) {
+            float a = i * 0.785398f, cx = x + 13 + cosf(a) * 12.5f, cy = y + 13 + sinf(a) * 12.5f;
+
+            rfill(cx - 2, cy - 2, 4, 4, 2, c);
+        }
+        break;
+    case 1:     /* controller */
+        rring(x + 1, y + 6, 24, 14, 7, t, c);
+        rfill(x + 6, y + 12, 6, 2, 1, c);
+        rfill(x + 8, y + 10, 2, 6, 1, c);
+        rfill(x + 17, y + 10, 3, 3, 1.5f, c);
+        rfill(x + 20, y + 13, 3, 3, 1.5f, c);
+        break;
+    case 2:     /* memory card */
+        rring(x + 6, y + 2, 15, 22, 2, t, c);
+        rfill(x + 9, y + 15, 9, 2, 1, c);
+        rfill(x + 9, y + 19, 6, 2, 1, c);
+        break;
+    default:    /* add-on: a box */
+        rring(x + 3, y + 5, 20, 17, 2, t, c);
+        rfill(x + 3, y + 10, 20, 2, 0, c);
+        rfill(x + 11, y + 10, 4, 6, 1, c);
+        break;
+    }
+}
+
+/* ---- the settings, in sections ---- */
+
+enum { T_GRAPHICS, T_DISPLAY, T_CONTROLLER, T_DISCS, T_COUNT };
+static const char *const tab_names[T_COUNT] = { "Graphics", "Display", "Controller", "Discs & movies" };
+static const int tab_rows[T_COUNT][3] = {
+    { R_RENDERER, R_SCALE, -1 }, { R_DISPLAY, R_WIDE, -1 }, { R_PAD, -1, -1 }, { R_DISC1, R_DISC2, R_MOVIES } };
+
+static const char *row_value(int r, char *v, size_t n)
+{
+    switch (r) {
+    case R_RENDERER: return G.gl ? "OpenGL (graphics card)" : "Software (processor)";
+    case R_DISPLAY: return set.fullscreen ? "Fullscreen" : "Window";
+    case R_WIDE: return G.widescreen ? "On  (16:9)" : "Off  (4:3)";
+    case R_SCALE:
+        snprintf(v, n, "%dx  \xc2\xb7  %d\xc3\x97%d  \xc2\xb7  %s", G.scale, 512 * G.scale, 448 * G.scale,
+                 scale_tag(G.scale));
+        return v;
+    case R_PAD:
+        snprintf(v, n, "%s buttons%s", pad_names[pad_get()], ct_custom(set.game) ? "  \xc2\xb7  custom" : "");
+        return v;
+    case R_MOVIES: return G.movies_disc ? "From the disc" : "Copy to the mods folder";
+    case R_DISC1: return G.disc[0][0] ? base_name(G.disc[0]) : "Choose\xe2\x80\xa6";
+    case R_DISC2: return G.disc[1][0] ? base_name(G.disc[1]) : "Choose\xe2\x80\xa6";
+    }
+    return "";
+}
+
+static const char *row_label(int r)
+{
+    switch (r) {
+    case R_RENDERER: return "Renderer";
+    case R_DISPLAY: return "Display";
+    case R_WIDE: return "Widescreen";
+    case R_SCALE: return "Internal resolution";
+    case R_PAD: return "Button pictures";
+    case R_MOVIES: return "Movies";
+    case R_DISC1: return GI.discs > 1 ? "Disc 1 image" : "Disc image";
+    case R_DISC2: return "Disc 2 image";
+    }
+    return "";
+}
+
+static int row_enabled(int r)
+{
+    if (r == R_SCALE)
+        return G.gl;
+    return 1;
+}
+
+/* Left/Right/OK on a settings row. */
+static void row_change(int sel, int act, char *err, size_t errsize)
+{
+    int d = act == A_LEFT ? -1 : 1;
+
+    switch (sel) {
+    case R_RENDERER: G.gl = !G.gl; break;
+    case R_DISPLAY: toggle_fullscreen(); break;
+    case R_WIDE: G.widescreen = !G.widescreen; break;
+    case R_PAD:
+        if (act == A_OK)
+            controls_screen();
+        else {
+            pad_layout = (pad_get() + d + 3) % 3;
+            pad_save();
+        }
+        break;
+    case R_MOVIES:
+        G.movies_disc = !G.movies_disc;
+        save_settings();
+        if (!disc_err[0][0])
+            prepare(err, errsize);
+        break;
+    case R_SCALE:
+        if (act == A_OK)
+            G.scale = G.scale % 6 + 1;
+        else
+            G.scale = clamp_scale(G.scale + d);
+        break;
+    case R_DISC1:
+    case R_DISC2:
+        if (act != A_OK)
+            break;
+        {
+            char old[LP_PATH];
+
+            disc_slot = sel == R_DISC2;
+            snprintf(old, sizeof(old), "%s", G.disc[disc_slot]);
+            if (choose_disc(disc_err[disc_slot][0] && G.disc[disc_slot][0] ? disc_err[disc_slot] : NULL)) {
+                if (set.game == 0 && prepare(err, errsize) != 0) {
+                    snprintf(G.disc[disc_slot], LP_PATH, "%s", old);
+                    prepare(err, errsize);
+                }
+            } else {
+                snprintf(G.disc[disc_slot], LP_PATH, "%s", old);
+            }
+            disc_slot = 0;
+            check_discs();
+            save_settings();
+        }
+        break;
+    }
+}
+
+static void settings_screen(int tab)
+{
+    int sel = -1, act;
+    const char *note = getenv("XENO_LAUNCHER_NOTE");
+    char err[200], v[160];
+
+    for (;;) {
+        int rows[3], n = 0;
+        float y = 196;
+
+        for (int k = 0; k < 3 && tab_rows[tab][k] >= 0; k++)
+            if (row_visible(tab_rows[tab][k]))
+                rows[n++] = tab_rows[tab][k];
+        if (sel < 0 || sel >= n)
+            sel = 0;
+        row_h = 52;
+
+        background();
+        nhits = 0;
+        header("Settings");
+        /* the sections, LB/RB or Q/E between them */
+        {
+            float x = ROW_X;
+
+            for (int t = 0; t < T_COUNT; t++) {
+                float w = text_w(tab_names[t], 16, 1) + 32;
+
+                if (t == tab)
+                    rfill(x, 136, w, 38, 19, (Col){ 255, 255, 255, 30 });
+                text(x + w / 2, 145, 16, 1, t == tab ? C_TEXT : C_DIM, CENTER, tab_names[t]);
+                hit(x, 136, w, 38, 200 + t);
+                x += w + 6;
+            }
+        }
+        for (int i = 0; i < n; i++, y += row_h + 8)
+            value_row(rows[i], rows[sel], y, row_label(rows[i]), row_value(rows[i], v, sizeof(v)),
+                      row_enabled(rows[i]));
+        /* help for the focused row */
+        {
+            int r = rows[sel], disc_row = r == R_DISC1 || r == R_DISC2;
+            float px = 812, pw = VW - 72 - px, hy = 0;
+
+            for (int pass = 0; pass < 2; pass++) {    /* measure, then draw in a panel that fits */
+                float top = 196;
+
+                wrap_dry = !pass;
+                if (pass)
+                    panel(px, top, pw, hy - top + 26);
+                hy = top + 24;
+                if (pass)
+                    text(px + 24, hy - 4, 19, 1, C_TEXT, LEFT, row_label(r));
+                hy += 34;
+                hy += text_wrap(px + 24, hy, pw - 48, 16, C_DIM, row_help(r));
+                if (r == R_RENDERER && note && *note)
+                    hy += 10 + text_wrap(px + 24, hy + 10, pw - 48, 15, C_WARN, note);
+                if (disc_row)
+                    hy += 10 + text_wrap(px + 24, hy + 10, pw - 48, 15, C_FAINT, "Press to choose another disc image.");
+                if (r == R_DISC2 && disc_err[1][0])
+                    hy += 10 + text_wrap(px + 24, hy + 10, pw - 48, 15, C_FAINT,
+                                         "Disc 2 is only needed when the story reaches it; you can add it later.");
+            }
+            wrap_dry = 0;
+        }
+        footer_lr = "Section";
+        footer(rows[sel] == R_PAD ? "Remap buttons" : (rows[sel] == R_DISC1 || rows[sel] == R_DISC2) ? "Choose" : "Change",
+               "Back", NULL);
+        footer_lr = NULL;
+        present();
+
+        act = poll_action(setup_state == 1 ? 250 : 1000);
+        if (dropped_file[0]) {
+            char f[LP_PATH];
+
+            snprintf(f, sizeof(f), "%s", dropped_file);
+            dropped_file[0] = 0;
+            if (addon_is_archive(f))
+                install_addon(f);
+            continue;
+        }
+        if (mouse_row >= 200 && mouse_row < 200 + T_COUNT) {    /* a section tab */
+            if (act == A_OK || act == A_LEFT || act == A_RIGHT)
+                tab = mouse_row - 200, sel = 0;
+            mouse_row = -1;
+            mouse_side = 0;
+            continue;
+        }
+        if (mouse_row >= 0)
+            for (int i = 0; i < n; i++)
+                if (rows[i] == mouse_row) {
+                    sel = i;
+                    if ((rows[i] == R_DISC1 || rows[i] == R_DISC2) && (act == A_LEFT || act == A_RIGHT))
+                        act = A_OK;             /* a click anywhere on a disc row chooses */
+                }
+        mouse_row = -1;
+        if ((act == A_LEFT || act == A_RIGHT) && shoulder) {
+            tab = (tab + (act == A_LEFT ? -1 : 1) + T_COUNT) % T_COUNT;
+            sel = 0;
+            continue;
+        }
+        mouse_side = 0;
+        switch (act) {
+        case A_QUIT:
+            SDL_PushEvent(&(SDL_Event){ .type = SDL_QUIT });
+            return;
+        case A_BACK:
+            return;
+        case A_UP:
+            sel = (sel + n - 1) % n;
+            break;
+        case A_DOWN:
+            sel = (sel + 1) % n;
+            break;
+        case A_LEFT:
+        case A_RIGHT:
+        case A_OK:
+            if (row_enabled(rows[sel]))
+                row_change(rows[sel], act, err, sizeof(err));
+            break;
+        }
+    }
+}
+
+/* ---- the start page ---- */
+
+enum { H_PLAY, H_TILE0, H_TILE1, H_TILE2, H_TILE3, H_QUIT, H_UPDATE };
+
+static void chip(float *x, float y, Col dot, const char *dim, const char *strong)
+{
+    float w = 22 + (dot.a ? 14 : 0) + (dim ? text_w(dim, 15, 0) : 0) + (strong ? text_w(strong, 15, 1) : 0) +
+              (dim && strong ? 6 : 0);
+    float tx = *x + 11;
+
+    rfill(*x, y, w, 32, 8, (Col){ 255, 255, 255, 20 });
+    if (dot.a) {
+        rfill(tx, y + 12.5f, 7, 7, 3.5f, dot);
+        tx += 14;
+    }
+    if (dim) {
+        text(tx, y + 6, 15, 0, C_DIM, LEFT, dim);
+        tx += text_w(dim, 15, 0) + 6;
+    }
+    if (strong)
+        text(tx, y + 6, 15, 1, C_TEXT, LEFT, strong);
+    *x += w + 8;
+}
+
+/* Top right, left of Quit: this version, or the new one when there is one.
+ * Returns its left edge. */
+static float version_pill(float right, int focus)
+{
+    const UpRelease *nw = up_newer(set.up_tests);
+    char v[96], pv[64];
+    Col dot = { 0 }, fg = focus ? C_TEXT : C_DIM;
+    float w, h = 38, x, tx;
+
+    if (nw) {
+        snprintf(v, sizeof(v), "Version %s is out", nw->version);
+        dot = C_GOOD;
+        fg = C_TEXT;
+    } else if (set.up_play[0]) {
+        up_asset_version(set.up_play, pv, sizeof(pv));
+        snprintf(v, sizeof(v), "Playing version %s", pv);
+        dot = C_WARN;
+    } else if (up_check_state() == UP_BUSY) {
+        snprintf(v, sizeof(v), "Version %s  \xc2\xb7  checking\xe2\x80\xa6", up_version());
+    } else {
+        snprintf(v, sizeof(v), "Version %s", up_version());
+    }
+    w = text_w(v, 16, 1) + 40 + (dot.a ? 15 : 0);
+    x = right - w;
+    rfill(x, 28, w, h, 19, focus ? (Col){ 40, 46, 60, 220 } : nw ? (Col){ 20, 52, 38, 200 } : (Col){ 8, 10, 18, 160 });
+    if (focus)
+        focus_ring(x, 28, w, h, 19);
+    else
+        rring(x, 28, w, h, 19, 1.0f / (ui > 0 ? ui : 1), nw ? (Col){ C_GOOD.r, C_GOOD.g, C_GOOD.b, 90 } : C_LINE);
+    tx = x + 20;
+    if (dot.a) {
+        rfill(tx, 28 + h / 2 - 3.5f, 7, 7, 3.5f, dot);
+        tx += 15;
+    }
+    text(tx, 37, 16, 1, fg, LEFT, v);
+    hit(x, 28, w, h, 300 + H_UPDATE);
+    return x;
+}
+
 /* Returns 1 to launch, 0 to quit, 2 to restart (another version was switched to). */
 static int options(void)
 {
-    int sel = R_LAUNCH, act;
-    const char *note = getenv("XENO_LAUNCHER_NOTE");
+    int focus = H_PLAY, act, view = set.game;   /* view: the episode shown (Episode III only shown) */
+    char v[160], err[200];
 
-    if (!launch_ready())
-        sel = R_DISC1;
+    if (!launch_ready() && disc_err[0][0])
+        focus = H_PLAY;
     for (;;) {
-        char v[160], err[200];
-        float y = 228;
+        int locked = !games[view].available, ready = !locked && launch_ready();
+        int need_disc = !locked && disc_err[0][0];
+        int preparing = !locked && !ready && !need_disc && set.game == 0 && setup_state == 1;
+        static const char *const tile_t[4] = { "Settings", "Controls", "Saves", "Add-ons" };
+        char tile_s[4][96];
+        float y;
 
         if (setup_state == 1) {
             ConvStatus s;
@@ -1659,79 +2358,172 @@ static int options(void)
                     snprintf(setup_msg, sizeof(setup_msg), "%d failed", s.failed);
             }
         }
-        background();
-        nhits = 0;
-        header("PC port  \xc2\xb7  settings");
-        if (!updates_off())
-            update_pill(sel);
-        game_cards(sel, 140);
-        value_row(R_RENDERER, sel, y, "Renderer", G.gl ? "OpenGL (graphics card)" : "Software (processor)", 1);
-        y += ROW_STEP;
-        value_row(R_DISPLAY, sel, y, "Display", set.fullscreen ? "Fullscreen" : "Window", 1);
-        y += ROW_STEP;
-        value_row(R_WIDE, sel, y, "Widescreen", G.widescreen ? "On  (16:9)" : "Off  (4:3)", 1);
-        y += ROW_STEP;
-        snprintf(v, sizeof(v), "%dx  \xc2\xb7  %d\xc3\x97%d  \xc2\xb7  %s", G.scale, 512 * G.scale,
-                 448 * G.scale, scale_tag(G.scale));
-        value_row(R_SCALE, sel, y, "Internal resolution", v, G.gl);
-        y += ROW_STEP;
-        snprintf(v, sizeof(v), "%s%s", pad_names[pad_get()], ct_custom(set.game) ? "  \xc2\xb7  custom buttons" : "");
-        value_row(R_PAD, sel, y, "Controller", v, 1);
-        y += ROW_STEP;
-        if (set.game == 0) {
-            value_row(R_MOVIES, sel, y, "Movies", G.movies_disc ? "From the disc" : "Copy to the mods folder", 1);
-            y += ROW_STEP;
-        }
-        value_row(R_ADDONS, sel, y, "Add-ons", "Install or remove\xe2\x80\xa6", 1);
-        y += ROW_STEP;
-        value_row(R_SAVES, sel, y, "Saves", "Import from PCSX2\xe2\x80\xa6", 1);
-        y += ROW_STEP;
-        value_row(R_DISC1, sel, y, GI.discs > 1 ? "Disc 1 image" : "Disc image",
-                  G.disc[0][0] ? base_name(G.disc[0]) : "Choose\xe2\x80\xa6", 1);
-        y += ROW_STEP;
-        if (GI.discs > 1) {
-            value_row(R_DISC2, sel, y, "Disc 2 image", G.disc[1][0] ? base_name(G.disc[1]) : "Choose\xe2\x80\xa6", 1);
-            y += ROW_STEP;
-        }
-        y += 8;
-        {
-            int ready = launch_ready();
-            float bx = 64, bw = 390;
+        if (focus == H_UPDATE && updates_off())
+            focus = H_QUIT;
+        if (locked && focus != H_QUIT && focus != H_UPDATE)
+            focus = H_QUIT;
+        {   /* the start page shows the viewed episode's picture and colour */
+            int keep = set.game;
 
-            fill(bx, y - 6, bw, 54, sel == R_LAUNCH ? (ready ? C_ACCENT : (Col){ 70, 80, 105, 255 })
-                                                    : (Col){ 30, 38, 60, 255 });
-            if (ready || set.game != 0 || setup_state != 1) {
-                text(bx + bw / 2, y + 2, 28, 1, sel == R_LAUNCH && ready ? (Col){ 10, 20, 40, 255 } : ready ? C_TEXT : C_FAINT,
-                     CENTER, "Launch");
+            set.game = view;
+            bg_home = 1;
+            background();
+            set.game = keep;
+        }
+        nhits = 0;
+
+        /* episodes across the top */
+        {
+            float x = ROW_X + 40;
+
+            button_glyph(ROW_X, 46, 3);
+            for (int i = 0; i < 3; i++) {
+                float w = text_w(game_sub[i], 14, 0);
+                const char *roman = games[i].roman + 8;     /* "EPISODE I" -> "I" */
+
+                if (w < 60)
+                    w = 60;
+                text(x + w / 2, 26, 17, 2, i == view ? C_TEXT : C_DIM, CENTER, roman);
+                text(x + w / 2, 48, 14, 0, i == view ? C_TEXT : C_FAINT, CENTER, game_sub[i]);
+                if (i == view)
+                    rfill(x, 72, w, 3, 1.5f, C_ACCENT);
+                hit(x - 8, 20, w + 16, 60, 100 + i);
+                x += w + 34;
+            }
+            button_glyph(x - 6, 46, 4);
+            /* Quit, top right */
+            {
+                float qw = 96, qx = VW - 72 - qw;
+
+                rfill(qx, 28, qw, 38, 19, focus == H_QUIT ? (Col){ 40, 46, 60, 220 } : (Col){ 8, 10, 18, 160 });
+                if (focus == H_QUIT)
+                    focus_ring(qx, 28, qw, 38, 19);
+                else
+                    rring(qx, 28, qw, 38, 19, 1.0f / (ui > 0 ? ui : 1), C_LINE);
+                text(qx + qw / 2, 37, 16, 1, focus == H_QUIT ? C_TEXT : C_DIM, CENTER, "Quit");
+                hit(qx, 28, qw, 38, 300 + H_QUIT);
+                if (!updates_off())
+                    version_pill(qx - 10, focus == H_UPDATE);
+            }
+        }
+
+        /* the episode */
+        y = 214;
+        snprintf(v, sizeof(v), "Xenosaga %s", games[view].title);
+        text(ROW_X, y, 17, 1, C_ACCENT, LEFT, v);
+        text(ROW_X - 3, y + 26, 74, F_TITLE, C_TEXT, LEFT, game_sub[view]);
+        y += 26 + 88;
+        {
+            float cx = ROW_X;
+
+            if (locked) {
+                chip(&cx, y, C_WARN, "Port in the works", NULL);
             } else {
+                if (view == 2)
+                    chip(&cx, y, C_WARN, "Early port", NULL);
+                if (need_disc)
+                    chip(&cx, y, C_WARN, GI.discs > 1 ? "Disc 1 missing" : "Disc missing", NULL);
+                else
+                    chip(&cx, y, C_GOOD, GI.discs > 1 && !G.disc[1][0] ? "Disc 1 ready" : GI.discs > 1 ? "Discs ready"
+                                                                                               : "Disc ready", NULL);
+                if (G.gl)
+                    snprintf(v, sizeof(v), "%dx \xc2\xb7 %s \xc2\xb7 %s", G.scale, scale_tag(G.scale),
+                             G.widescreen ? "16:9" : "4:3");
+                else
+                    snprintf(v, sizeof(v), "Software \xc2\xb7 %s", G.widescreen ? "16:9" : "4:3");
+                chip(&cx, y, (Col){ 0 }, NULL, v);
+                chip(&cx, y, (Col){ 0 }, pad_names[pad_get()], NULL);
+            }
+        }
+        y += 54;
+        /* Play */
+        {
+            const char *label = locked ? "Not available yet" : need_disc ? "Choose the disc image" : "Play";
+            float bw, bh = 60;
+
+            if (preparing) {
                 ConvStatus s;
 
                 conv_status(conv, &s);
                 snprintf(v, sizeof(v), "Preparing\xe2\x80\xa6 %d%%", (int)(s.fraction * 100));
-                text(bx + bw / 2, y + 4, 26, 1, C_FAINT, CENTER, v);
+                label = v;
             }
-            hit(bx, y - 6, bw, 54, R_LAUNCH);
-            fill(474, y - 6, 390, 54, sel == R_QUIT ? (Col){ 120, 60, 70, 255 } : (Col){ 30, 38, 60, 255 });
-            text(474 + 195, y + 2, 28, sel == R_QUIT, C_TEXT, CENTER, "Quit");
-            hit(474, y - 6, 390, 54, R_QUIT);
-        }
-        /* right column: help for the focused row, then the setup panel */
-        {
-            float hy = 228;
-            int disc_row = sel == R_DISC1 || sel == R_DISC2;
+            bw = text_w(label, 21, 2) + (ready ? 92 : 64);
+            if (ready || need_disc)
+                rfill(ROW_X, y, bw, bh, 14, C_ACCENT);
+            else
+                rfill(ROW_X, y, bw, bh, 14, (Col){ 255, 255, 255, 30 });
+            if (focus == H_PLAY && !locked)
+                focus_ring(ROW_X, y, bw, bh, 14);
+            if (ready) {    /* a play triangle */
+                SDL_Vertex t[3];
+                Col ic = C_ACCENT_INK;
 
-            hy += text_wrap(920, hy, 300, 20, disc_row ? C_DIM : C_TEXT, row_help(sel));
-            if (sel == R_RENDERER && note && *note)
-                hy += 10 + text_wrap(920, hy + 10, 300, 18, C_WARN, note);
-            if (disc_row)
-                hy += 10 + text_wrap(920, hy + 10, 300, 18, C_FAINT, "Press to choose another disc image.");
-            if (sel == R_DISC2 && disc_err[1][0])
-                hy += 10 + text_wrap(920, hy + 10, 300, 18, C_FAINT,
-                                     "Disc 2 is only needed when the story reaches it; you can add it later.");
-            draw_setup_panel(920, hy > 420 ? hy + 24 : 420, 300);
+                vtx(&t[0], (SDL_FPoint){ ox + (ROW_X + 28) * ui, oy + (y + 19) * ui }, ic);
+                vtx(&t[1], (SDL_FPoint){ ox + (ROW_X + 28) * ui, oy + (y + 41) * ui }, ic);
+                vtx(&t[2], (SDL_FPoint){ ox + (ROW_X + 47) * ui, oy + (y + 30) * ui }, ic);
+                SDL_RenderGeometry(ren, NULL, t, 3, NULL, 0);
+            }
+            text(ROW_X + (ready ? 62 : 32), y + 17, 21, 2, ready || need_disc ? C_ACCENT_INK : C_DIM, LEFT, label);
+            hit(ROW_X, y, bw, bh, 300 + H_PLAY);
+            y += bh + 14;
         }
-        footer(sel == R_LAUNCH ? (launch_ready() ? "Launch" : NULL) : sel == R_QUIT ? "Quit" : "Change",
-               "Quit", launch_ready() ? "Launch" : NULL);
+        /* under Play: the disc, or why it cannot start */
+        if (locked)
+            text_wrap(ROW_X, y, 560, 16, C_DIM,
+                      "Episode III appears here as soon as its port exists, with its own discs and settings.");
+        else if (need_disc)
+            text_wrap(ROW_X, y, 560, 16, C_DIM, disc_err[0]);
+        else {
+            snprintf(v, sizeof(v), "%s%s%s", base_name(G.disc[0]), GI.discs > 1 && G.disc[1][0] ? "  +  " : "",
+                     GI.discs > 1 && G.disc[1][0] ? base_name(G.disc[1]) : "");
+            text(ROW_X, y, 16, 0, C_DIM, LEFT, v);
+            if (view == 2) {
+                y += 24;
+                text(ROW_X, y, 16, 0, C_WARN, LEFT, "Early port: the story, fields and first battles play, but expect bugs.");
+            }
+            if (set.up_play[0] && !updates_off()) {
+                char pv[64];
+
+                up_asset_version(set.up_play, pv, sizeof(pv));
+                snprintf(v, sizeof(v), "Play starts version %s, chosen in Updates.", pv);
+                y += 24;
+                text(ROW_X, y, 16, 0, C_DIM, LEFT, v);
+            }
+        }
+
+        /* the tiles */
+        snprintf(tile_s[0], sizeof(tile_s[0]), "%s \xc2\xb7 %s", G.gl ? "OpenGL" : "Software",
+                 set.fullscreen ? "Fullscreen" : "Window");
+        snprintf(tile_s[1], sizeof(tile_s[1]), "%s%s", pad_names[pad_get()], ct_custom(set.game) ? " \xc2\xb7 custom" : "");
+        snprintf(tile_s[2], sizeof(tile_s[2]), "Memory card \xc2\xb7 PCSX2 import");
+        snprintf(tile_s[3], sizeof(tile_s[3]), "HD packs, movies, music");
+        for (int i = 0; i < 4; i++) {
+            float tw = 214, th = 104, tx = ROW_X + i * (tw + 14), ty = VH - 56 - 26 - th;
+            int f = focus == H_TILE0 + i;
+
+            rfill(tx, ty, tw, th, 14, f ? (Col){ 22, 28, 44, 235 } : C_PANEL);
+            rring(tx, ty, tw, th, 14, 1.0f / (ui > 0 ? ui : 1), C_LINE);
+            if (f)
+                focus_ring(tx, ty, tw, th, 14);
+            icon(i, tx + 18, ty + 16, locked ? C_FAINT : C_ACCENT);
+            text(tx + 18, ty + 50, 16, 1, locked ? C_FAINT : C_TEXT, LEFT, tile_t[i]);
+            text(tx + 18, ty + 74, 13, 0, locked ? C_FAINT : C_DIM, LEFT, locked ? "Not available yet" : tile_s[i]);
+            hit(tx, ty, tw, th, 300 + H_TILE0 + i);
+        }
+        /* first-time setup of Episode I: its progress beside the tiles */
+        if (!locked && set.game == 0 && conv && (setup_state == 1 || setup_state == 3)) {
+            float px = 980, pw = VW - 72 - px, ph = 250, py = VH - 56 - 26 - ph;
+
+            panel(px - 16, py - 16, pw + 32, ph + 16);
+            draw_setup_panel(px, py, pw);
+        }
+
+        footer_lr = "Episode";
+        footer(focus == H_QUIT ? "Quit" : focus == H_UPDATE ? "Updates" : locked ? NULL
+               : focus == H_PLAY ? (ready ? "Play" : need_disc ? "Choose" : NULL) : "Open",
+               "Quit", ready && focus != H_PLAY ? "Play" : NULL);
+        footer_lr = NULL;
         present();
 
         act = poll_action(setup_state == 1 ? 250 : 1000);
@@ -1744,135 +2536,90 @@ static int options(void)
                 install_addon(f);
             continue;
         }
-        if (mouse_row >= 100) {                 /* a game card */
-            sel = R_GAME;
-            if (act == A_OK || act == A_LEFT || act == A_RIGHT)
-                switch_game(mouse_row - 100, err, sizeof(err));
+        if (mouse_row >= 100 && mouse_row < 103) {      /* an episode */
+            if (act == A_OK || act == A_LEFT || act == A_RIGHT) {
+                view = mouse_row - 100;
+                if (games[view].available)
+                    switch_game(view, err, sizeof(err));
+                focus = games[view].available ? H_PLAY : H_QUIT;
+            }
             mouse_row = -1;
             mouse_side = 0;
             continue;
         }
-        if (mouse_row >= 0)
-            sel = mouse_row;
-        mouse_row = -1;
-        if (sel == R_LAUNCH || sel == R_QUIT) {     /* the two buttons sit side by side */
-            if (act == A_LEFT && sel == R_QUIT && !mouse_side) {
-                sel = R_LAUNCH;
-                continue;
-            }
-            if (act == A_RIGHT && sel == R_LAUNCH && !mouse_side) {
-                sel = R_QUIT;
-                continue;
-            }
+        if (mouse_row >= 300) {
+            int f = mouse_row - 300;
+
+            if (!locked || f == H_QUIT || f == H_UPDATE)
+                focus = f;
+            if (act == A_LEFT || act == A_RIGHT)
+                act = A_OK;
         }
+        mouse_row = -1;
         mouse_side = 0;
+        if ((act == A_LEFT || act == A_RIGHT) && shoulder) {
+            view = (view + (act == A_LEFT ? -1 : 1) + 3) % 3;
+            if (games[view].available)
+                switch_game(view, err, sizeof(err));
+            focus = games[view].available ? H_PLAY : H_QUIT;
+            continue;
+        }
         switch (act) {
         case A_QUIT:
             return 0;
         case A_UP:
-            if (sel == R_QUIT)
-                sel = R_LAUNCH;
-            do
-                sel = sel > 0 ? sel - 1 : R_LAUNCH;
-            while (!row_visible(sel));
+            focus = focus >= H_TILE0 && focus <= H_TILE3 ? H_PLAY
+                    : focus == H_PLAY ? (updates_off() ? H_QUIT : H_UPDATE) : focus;
             break;
         case A_DOWN:
-            do
-                sel = sel >= R_LAUNCH ? R_UPDATE : sel + 1;
-            while (!row_visible(sel));
-            break;
-        case A_BACK:
-            if (sel == R_QUIT)
-                return 0;
-            sel = R_QUIT;
-            break;
-        case A_START:
-            if (launch_ready())
-                return 1;
+            focus = focus == H_QUIT || focus == H_UPDATE ? (locked ? focus : H_PLAY) : focus == H_PLAY ? H_TILE0 : focus;
             break;
         case A_LEFT:
+            if (focus > H_TILE0 && focus <= H_TILE3)
+                focus--;
+            else if (focus == H_QUIT && !updates_off())
+                focus = H_UPDATE;
+            break;
         case A_RIGHT:
-        case A_OK: {
-            int d = act == A_LEFT ? -1 : 1;
-
-            switch (sel) {
-            case R_GAME: {
-                int g = set.game;
-
-                do
-                    g = (g + d + 3) % 3;
-                while (!games[g].available);
-                switch_game(g, err, sizeof(err));
-                break;
-            }
-            case R_RENDERER: G.gl = !G.gl; break;
-            case R_DISPLAY: toggle_fullscreen(); break;
-            case R_WIDE: G.widescreen = !G.widescreen; break;
-            case R_PAD:
-                if (act == A_OK)
-                    controls_screen();
-                else {
-                    pad_layout = (pad_get() + d + 3) % 3;
-                    pad_save();
-                }
-                break;
-            case R_MOVIES:
-                G.movies_disc = !G.movies_disc;
-                save_settings();
-                if (!disc_err[0][0])
-                    prepare(err, sizeof(err));
-                break;
-            case R_ADDONS:
-                if (act == A_OK)
-                    addons_screen();
-                break;
-            case R_UPDATE:
-                if (act == A_OK && updates_screen())
+            if (focus >= H_TILE0 && focus < H_TILE3)
+                focus++;
+            else if (focus == H_PLAY)
+                focus = H_TILE0;
+            else if (focus == H_UPDATE)
+                focus = H_QUIT;
+            break;
+        case A_BACK:
+            if (focus == H_QUIT)
+                return 0;
+            focus = H_QUIT;
+            break;
+        case A_START:
+            if (ready)
+                return 1;
+            break;
+        case A_OK:
+            if (focus == H_QUIT)
+                return 0;
+            if (focus == H_UPDATE) {
+                if (updates_screen())
                     return 2;
                 break;
-            case R_SAVES:
-                if (act == A_OK)
-                    saves_screen();
+            }
+            if (locked)
                 break;
-            case R_SCALE:
-                if (act == A_OK)
-                    G.scale = G.scale % 6 + 1;
-                else
-                    G.scale = clamp_scale(G.scale + d);
-                break;
-            case R_DISC1:
-            case R_DISC2:
-                if (act != A_OK)
-                    break;
-                {
-                    char old[LP_PATH];
-
-                    disc_slot = sel == R_DISC2;
-                    snprintf(old, sizeof(old), "%s", G.disc[disc_slot]);
-                    if (choose_disc(disc_err[disc_slot][0] && G.disc[disc_slot][0] ? disc_err[disc_slot] : NULL)) {
-                        if (set.game == 0 && prepare(err, sizeof(err)) != 0) {
-                            snprintf(G.disc[disc_slot], LP_PATH, "%s", old);
-                            prepare(err, sizeof(err));
-                        }
-                    } else {
-                        snprintf(G.disc[disc_slot], LP_PATH, "%s", old);
-                    }
-                    disc_slot = 0;
-                    check_discs();
-                    save_settings();
-                }
-                break;
-            case R_LAUNCH:
-                if (act == A_OK && launch_ready())
+            switch (focus) {
+            case H_PLAY:
+                if (ready)
                     return 1;
+                if (need_disc)
+                    row_change(R_DISC1, A_OK, err, sizeof(err));
                 break;
-            case R_QUIT:
-                if (act == A_OK)
-                    return 0;
-                break;
+            case H_TILE0: settings_screen(T_GRAPHICS); break;
+            case H_TILE1: controls_screen(); break;
+            case H_TILE2: saves_screen(); break;
+            case H_TILE3: addons_screen(); break;
             }
             break;
-        }
         }
     }
 }
@@ -2283,7 +3030,7 @@ static void install_addon(const char *archive)
         /* row 0: target game */
         snprintf(v, sizeof(v), "%s%s", games[game].title, games[game].available ? "" : "  (not playable yet)");
         if (sel == 0)
-            fill(64, y - 6, 800, 44, (Col){ 40, 70, 120, 200 });
+            sel_bar(64, y - 6, 800, 44);
         text(90, y, 23, sel == 0, C_TEXT, LEFT, "Install for");
         text(792, y + 1, 23, 0, p.game >= 0 && game != p.game ? C_WARN : C_TEXT, RIGHT, v);
         tri(792 - text_w(v, 23, 0) - 22, y + 16, 13, 0, sel == 0 ? C_ACCENT : C_FAINT);
@@ -2294,7 +3041,7 @@ static void install_addon(const char *archive)
             fmt_size(a, sizeof(a), p.conflict_bytes);
             snprintf(v, sizeof(v), "%s", replace ? "Replace (yours are kept for undo)" : "Keep mine");
             if (sel == 1)
-                fill(64, y - 6, 800, 44, (Col){ 40, 70, 120, 200 });
+                sel_bar(64, y - 6, 800, 44);
             snprintf(err, sizeof(err), "%d file%s already there", p.conflicts, p.conflicts == 1 ? " is" : "s are");
             text(90, y, 23, sel == 1, C_WARN, LEFT, err);
             text(792, y + 1, 23, 0, C_TEXT, RIGHT, v);
@@ -2563,29 +3310,29 @@ static const char *ct_phys_label(int p)
 static void ct_badge(float x, float cy, int p)
 {
     static const Col xb[4] = { { 110, 200, 80, 255 }, { 230, 80, 70, 255 }, { 80, 150, 240, 255 }, { 240, 200, 60, 255 } };
-    Col dark = { 30, 34, 44, 255 }, ring = { 90, 100, 125, 255 };
+    Col dark = { 26, 30, 40, 255 }, ring = { 90, 100, 125, 255 };
     int l = pad_get();
 
     if (p >= SDL_CONTROLLER_BUTTON_A && p <= SDL_CONTROLLER_BUTTON_Y) {
-        disc_shape(x + 15, cy, 15, ring);
-        disc_shape(x + 15, cy, 13, dark);
+        disc_shape(x + 11, cy, 11, ring);
+        disc_shape(x + 11, cy, 9.8f, dark);
         if (l == 0) {           /* PlayStation: the symbol in its colour */
             static const Col ps[4] = { { 130, 160, 255, 255 }, { 255, 110, 120, 255 }, { 255, 140, 210, 255 },
                                        { 90, 220, 170, 255 } };
             Col c = ps[p];
 
             if (p == SDL_CONTROLLER_BUTTON_A) {
-                text(x + 15, cy - 15, 26, 1, c, CENTER, "\xc3\x97");
+                text(x + 11, cy - 10.5f, 19, 2, c, CENTER, "\xc3\x97");
             } else if (p == SDL_CONTROLLER_BUTTON_B) {
-                disc_shape(x + 15, cy, 7.5f, c);
-                disc_shape(x + 15, cy, 5.2f, dark);
+                disc_shape(x + 11, cy, 5.5f, c);
+                disc_shape(x + 11, cy, 3.8f, dark);
             } else if (p == SDL_CONTROLLER_BUTTON_X) {
-                fill(x + 9, cy - 6, 12, 12, c);
-                fill(x + 11, cy - 4, 8, 8, dark);
+                fill(x + 6.5f, cy - 4.5f, 9, 9, c);
+                fill(x + 8, cy - 3, 6, 6, dark);
             } else {
                 SDL_Vertex v[3];
                 SDL_Color col = { c.r, c.g, c.b, c.a };
-                float px[3] = { x + 15, x + 22, x + 8 }, py[3] = { cy - 7, cy + 5.5f, cy + 5.5f };
+                float px[3] = { x + 11, x + 16.5f, x + 5.5f }, py[3] = { cy - 5.5f, cy + 4, cy + 4 };
 
                 for (int i = 0; i < 3; i++) {
                     v[i].position.x = ox + px[i] * ui;
@@ -2596,21 +3343,21 @@ static void ct_badge(float x, float cy, int p)
                 SDL_RenderGeometry(ren, NULL, v, 3, NULL, 0);
             }
         } else {
-            text(x + 15, cy - 13, 20, 1, l == 1 ? xb[p] : C_TEXT, CENTER, ct_phys_label(p));
+            text(x + 11, cy - 8, 14, 2, l == 1 ? xb[p] : C_TEXT, CENTER, ct_phys_label(p));
         }
         return;
     }
     if (p == CT_NONE) {
-        text(x + 4, cy - 12, 18, 0, C_FAINT, LEFT, "none");
+        text(x + 2, cy - 8, 14, 0, C_FAINT, LEFT, "none");
         return;
     }
     {
         const char *s = ct_phys_label(p);
-        float w = text_w(s, 18, 1) + 20;
+        float w = text_w(s, 13, 2) + 16;
 
-        fill(x, cy - 13, w, 26, ring);
-        fill(x + 1.5f, cy - 11.5f, w - 3, 23, dark);
-        text(x + w / 2, cy - 12, 18, 1, C_TEXT, CENTER, s);
+        rfill(x, cy - 11, w, 22, 6, ring);
+        rfill(x + 1, cy - 10, w - 2, 20, 5, dark);
+        text(x + w / 2, cy - 7.5f, 13, 2, C_TEXT, CENTER, s);
     }
 }
 
@@ -2620,12 +3367,12 @@ static void ct_keycap(float x, float cy, int k)
     float w;
 
     if (!k) {
-        text(x + 4, cy - 12, 18, 0, C_FAINT, LEFT, s);
+        text(x + 2, cy - 8, 14, 0, C_FAINT, LEFT, s);
         return;
     }
-    w = text_w(s, 18, 1) + 20;
-    fill(x, cy - 13, w, 26, (Col){ 60, 70, 100, 255 });
-    text(x + w / 2, cy - 12, 18, 1, C_TEXT, CENTER, s);
+    w = text_w(s, 13, 2) + 16;
+    rfill(x, cy - 11, w, 22, 6, (Col){ 236, 240, 248, 235 });
+    text(x + w / 2, cy - 7.5f, 13, 2, (Col){ 12, 16, 26, 255 }, CENTER, s);
 }
 
 /* Waits for the new control: a controller button or trigger (col 0) or a
@@ -2723,35 +3470,38 @@ static void controls_screen(void)
         nhits = 0;
         snprintf(sub, sizeof(sub), "Controls  \xc2\xb7  %s  \xc2\xb7  %s icons", games[game].title, pad_names[pad_get()]);
         header(sub);
-        text(84, 136, 17, 1, C_FAINT, LEFT, "WHAT IT DOES");
-        text(560, 136, 17, 1, C_FAINT, LEFT, "PS2 BUTTON");
-        text(730, 136, 17, 1, C_FAINT, LEFT, "CONTROLLER");
-        text(930, 136, 17, 1, C_FAINT, LEFT, "KEYBOARD");
+        text(VW - 72, 96, 15, 0, C_FAINT, RIGHT,
+             sel < CT_N ? "Left/Right: controller or keyboard column. A button already in use is swapped."
+                        : sel == CT_N ? "Every button back to its default for this episode and layout." : "");
+        text(84, 128, 13, 2, C_FAINT, LEFT, "WHAT IT DOES");
+        text(560, 128, 13, 2, C_FAINT, LEFT, "PS2 BUTTON");
+        text(730, 128, 13, 2, C_FAINT, LEFT, "CONTROLLER");
+        text(930, 128, 13, 2, C_FAINT, LEFT, "KEYBOARD");
         for (int r = 0; r < rows; r++) {
-            float y = 162 + r * 27.5f, cy = y + 13;
+            float y = 150 + r * 26.0f + (r >= CT_N ? 8 : 0), cy = y + 12;
 
-            if (r == sel)
-                fill(64, y - 1, 1152, 27, (Col){ 40, 70, 120, 200 });
-            hit(64, y - 1, 1152, 27, r);
+            if (r == sel) {
+                rfill(64, y - 1, 1152, 25, 8, (Col){ 255, 255, 255, 26 });
+                if (r >= CT_N)
+                    focus_ring(64, y - 1, 1152, 25, 8);
+            }
+            hit(64, y - 1, 1152, 25, r);
             if (r < CT_N) {
                 int i = ct_order[r];
                 const char *d = ct_does[game > 1 ? 1 : game][i];
 
-                text(84, y + 1, 19, r == sel, d[0] ? C_TEXT : C_FAINT, LEFT, d[0] ? d : "-");
-                text(560, y + 1, 19, 0, C_DIM, LEFT, ct_ps2_label[i]);
+                text(84, y + 3, 16, r == sel, d[0] ? C_TEXT : C_FAINT, LEFT, d[0] ? d : "-");
+                text(560, y + 3, 16, 0, C_DIM, LEFT, ct_ps2_label[i]);
                 if (r == sel)
-                    fill(col ? 920 : 720, y + 1, 4, 23, C_ACCENT);
+                    focus_ring(col ? 918 : 718, y - 1, 190, 25, 8);
                 ct_badge(730, cy, ct_pad[i]);
                 ct_keycap(930, cy, ct_key[i]);
             } else {
-                text(84, y + 1, 19, r == sel, r == CT_N ? C_WARN : C_TEXT, LEFT,
+                text(84, y + 3, 16, r == sel, r == CT_N ? C_WARN : C_TEXT, LEFT,
                      r == CT_N ? "Restore defaults" : "Back");
             }
         }
         footer(sel < CT_N ? "Change" : sel == CT_N ? "Restore" : "Back", "Back", NULL);
-        text(84, VH - 46, 18, 0, C_FAINT, LEFT,
-             sel < CT_N ? "Left/Right: controller or keyboard column. A button already in use is swapped."
-                        : sel == CT_N ? "Every button back to its default for this episode and layout." : "");
         present();
         act = poll_action(1000);
         if (mouse_row >= 0) {
@@ -2766,7 +3516,8 @@ static void controls_screen(void)
         case A_DOWN: sel = (sel + 1) % rows; break;
         case A_LEFT: col = 0; break;
         case A_RIGHT: col = 1; break;
-        case A_BACK: case A_QUIT: return;
+        case A_QUIT: SDL_PushEvent(&(SDL_Event){ .type = SDL_QUIT }); return;
+        case A_BACK: return;
         case A_OK:
             if (sel == CT_N) {
                 if (ask_yes_no("Restore defaults", "Put every button back to its default for this episode?", "Restore")) {
@@ -2829,7 +3580,7 @@ static void addons_screen(void)
             else
                 snprintf(line, sizeof(line), "Back");
             if (i == sel)
-                fill(64, y - 4, 820, 44, (Col){ 40, 70, 120, 200 });
+                sel_bar(64, y - 4, 820, 44);
             text(84, y + 4, 23, i == sel, i == 0 ? C_ACCENT : C_TEXT, LEFT, line);
             hit(64, y - 4, 820, 44, i);
         }
@@ -2858,7 +3609,8 @@ static void addons_screen(void)
         switch (act) {
         case A_UP: sel = sel ? sel - 1 : rows - 1; break;
         case A_DOWN: sel = (sel + 1) % rows; break;
-        case A_BACK: case A_QUIT: return;
+        case A_QUIT: SDL_PushEvent(&(SDL_Event){ .type = SDL_QUIT }); return;
+        case A_BACK: return;
         case A_OK:
             if (sel == 0) {
                 char p[LP_PATH];
@@ -2931,8 +3683,9 @@ static int download_screen(const UpRelease *r)
                  r->prerelease ? "  (Steam Deck test)" : "");
         text(72, 170, 28, 1, C_TEXT, LEFT, line);
         f = d.total ? (float)((double)d.done / (double)d.total) : 0;
-        fill(72, 230, 800, 18, (Col){ 30, 38, 60, 255 });
-        fill(72, 230, 800 * (f > 1 ? 1 : f), 18, C_ACCENT);
+        rfill(72, 230, 800, 16, 8, (Col){ 255, 255, 255, 30 });
+        if (f > 0.01f)
+            rfill(72, 230, 800 * (f > 1 ? 1 : f), 16, 8, C_ACCENT);
         fmt_size(a, sizeof(a), (uint64_t)d.done);
         fmt_size(b, sizeof(b), (uint64_t)d.total);
         snprintf(line, sizeof(line), "%s of %s  \xc2\xb7  %d%%", a, b, (int)(f * 100));
@@ -3139,73 +3892,76 @@ static int updates_screen(void)
                 snprintf(line, sizeof(line), "Back");
                 break;
             }
-            if (i == sel) {
-                fill(64, y - 4, 820, 44, (Col){ 40, 70, 120, 200 });
-                fill(64, y - 4, 5, 44, C_ACCENT);
-            }
+            if (i == sel)
+                sel_bar(64, y - 4, 800, 44);
             text(84, y + 4, 23, i == sel, lc, LEFT, line);
             if (right) {
                 int arrows = kind[i] == UR_AUTO || kind[i] == UR_TESTS;
+                Col ac = i == sel ? C_ACCENT : C_FAINT;
 
-                text(arrows ? 840 : 864, y + 5, 21, 0, rc, RIGHT, right);
+                text(arrows ? 822 : 844, y + 6, 20, 0, rc, RIGHT, right);
                 if (arrows) {
-                    tri(840 - text_w(right, 21, 0) - 22, y + 18, 13, 0, i == sel ? C_ACCENT : C_FAINT);
-                    tri(860, y + 18, 13, 1, i == sel ? C_ACCENT : C_FAINT);
+                    text(844, y + 4, 22, 1, ac, RIGHT, "\xe2\x80\xba");
+                    text(822 - text_w(right, 20, 0) - 12, y + 4, 22, 1, ac, RIGHT, "\xe2\x80\xb9");
                 }
             }
-            hit(64, y - 4, 820, 44, i);
+            hit(64, y - 4, 800, 44, i);
         }
         if (top > 0)
-            text(474, 134, 18, 0, C_FAINT, CENTER, "\xe2\x80\xa6");
+            text(464, 134, 18, 0, C_FAINT, CENTER, "\xe2\x80\xa6");
         if (top + visible < rows)
-            text(474, 160 + visible * 48 - 6, 18, 0, C_FAINT, CENTER, "\xe2\x80\xa6");
+            text(464, 160 + visible * 48 - 6, 18, 0, C_FAINT, CENTER, "\xe2\x80\xa6");
 
         /* right column: what the focused row does */
         {
-            float hy = 160;
+            const float px = 888, pw = VW - 72 - px, tx = px + 24, tw = pw - 48;
+            float hy = 156 + 22;
 
-            wrap_max_y = VH - 80;
+            panel(px, 156, pw, VH - 56 - 24 - 156);
+            wrap_max_y = VH - 56 - 24 - 20;
             switch (kind[sel]) {
             case UR_MAIN:
                 if (nw) {
-                    snprintf(line, sizeof(line), "Version %s  \xc2\xb7  %s", nw->version, nw->date);
-                    text(920, hy, 22, 1, C_TEXT, LEFT, line);
-                    hy += 36;
-                    text_wrap(920, hy, 300, 17, C_DIM, nw->notes);
+                    snprintf(line, sizeof(line), "Version %s", nw->version);
+                    text(tx, hy, 22, 1, C_GOOD, LEFT, line);
+                    hy += 32;
+                    text(tx, hy, 18, 0, C_FAINT, LEFT, nw->date);
+                    hy += 32;
+                    text_wrap(tx, hy, tw, 17, C_DIM, nw->notes);
                 } else {
-                    hy += text_wrap(920, hy, 300, 20, C_TEXT, st == UP_FAILED ? up_check_error()
+                    hy += text_wrap(tx, hy, tw, 20, C_TEXT, st == UP_FAILED ? up_check_error()
                                     : st == UP_BUSY ? "Asking GitHub for the list of versions\xe2\x80\xa6"
                                     : st == UP_DONE ? "You have the newest version." : "");
-                    text_wrap(920, hy + 16, 300, 18, C_FAINT, "Only the list of versions is fetched from GitHub; "
+                    text_wrap(tx, hy + 16, tw, 18, C_FAINT, "Only the list of versions is fetched from GitHub; "
                               "nothing about you or this computer is sent.");
                 }
                 break;
             case UR_AUTO:
-                text_wrap(920, hy, 300, 20, C_TEXT, "Looks for a new version on GitHub each time the launcher opens, "
-                          "and shows it at the top of the settings. Without a connection it stays quiet. Only the "
+                text_wrap(tx, hy, tw, 20, C_TEXT, "Looks for a new version on GitHub each time the launcher opens, "
+                          "and shows it at the top of the start page. Without a connection it stays quiet. Only the "
                           "list of versions is fetched; nothing about you or this computer is sent.");
                 break;
             case UR_TESTS:
-                text_wrap(920, hy, 300, 20, C_TEXT, "Also list the test versions made to track down Steam Deck "
+                text_wrap(tx, hy, tw, 20, C_TEXT, "Also list the test versions made to track down Steam Deck "
                           "problems. They can be less finished; you can always switch back to a normal version here.");
                 break;
             case UR_REL: {
                 const UpRelease *e = &r[idx[sel]];
 
                 snprintf(line, sizeof(line), "Version %s%s", e->version, e->prerelease ? "  (test)" : "");
-                text(920, hy, 22, 1, e->prerelease ? C_WARN : C_TEXT, LEFT, line);
+                text(tx, hy, 22, 1, e->prerelease ? C_WARN : C_TEXT, LEFT, line);
                 hy += 32;
-                text(920, hy, 18, 0, C_FAINT, LEFT, e->date);
+                text(tx, hy, 18, 0, C_FAINT, LEFT, e->date);
                 hy += 32;
-                text_wrap(920, hy, 300, 17, C_DIM, e->notes);
+                text_wrap(tx, hy, tw, 17, C_DIM, e->notes);
                 break;
             }
             case UR_LOCAL:
-                text_wrap(920, hy, 300, 20, C_TEXT, "A copy kept on this computer: a version used here before, or a "
+                text_wrap(tx, hy, tw, 20, C_TEXT, "A copy kept on this computer: a version used here before, or a "
                           "test build. Press to play it again.");
                 break;
             case UR_BACK:
-                text_wrap(920, hy, 300, 20, C_TEXT, "Back to the settings.");
+                text_wrap(tx, hy, tw, 20, C_TEXT, "Back to the start page.");
                 break;
             }
             wrap_max_y = 1e9f;
@@ -3416,7 +4172,7 @@ static void card_screen(const char *path)
             Col tc = C_TEXT;
 
             if (i == sel)
-                fill(64, y - 6, 820, 44, (Col){ 40, 70, 120, 200 });
+                sel_bar(64, y - 6, 820, 44);
             if (i == 0) {
                 snprintf(line, sizeof(line), "Import all new saves (%d)", nnew);
                 tc = nnew ? C_ACCENT : C_FAINT;
@@ -3468,7 +4224,8 @@ static void card_screen(const char *path)
         case A_DOWN: sel = (sel + 1) % rows; break;
         case A_LEFT: sel = sel > rows_shown ? sel - rows_shown : 0; break;
         case A_RIGHT: sel = sel + rows_shown < rows ? sel + rows_shown : rows - 1; break;
-        case A_BACK: case A_QUIT: mc_close(c); return;
+        case A_QUIT: SDL_PushEvent(&(SDL_Event){ .type = SDL_QUIT }); mc_close(c); return;
+        case A_BACK: mc_close(c); return;
         case A_OK:
             if (sel == rows - 1) {
                 mc_close(c);
@@ -3575,7 +4332,7 @@ static void saves_screen(void)
             float y = 196 + i * 50;
 
             if (i == sel)
-                fill(64, y - 6, 820, 44, (Col){ 40, 70, 120, 200 });
+                sel_bar(64, y - 6, 820, 44);
             if (i < nf) {
                 const char *st = info[i] == -2 ? "PS1 card" : info[i] < 0 ? "empty or unreadable" : NULL;
                 char cnt[48];
@@ -3616,7 +4373,8 @@ static void saves_screen(void)
         switch (act) {
         case A_UP: sel = sel ? sel - 1 : rows - 1; break;
         case A_DOWN: sel = (sel + 1) % rows; break;
-        case A_BACK: case A_QUIT: return;
+        case A_QUIT: SDL_PushEvent(&(SDL_Event){ .type = SDL_QUIT }); return;
+        case A_BACK: return;
         case A_OK:
             if (sel < nf) {
                 if (info[sel] > 0)
@@ -3819,7 +4577,9 @@ int main(int argc, char **argv)
         return 1;
     }
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-    make_atlas();
+    fonts_init();
+    faces_flush();
+    art_init();
     for (int i = 0; i < SDL_NumJoysticks(); i++)
         if (SDL_IsGameController(i))
             open_pad(i);
