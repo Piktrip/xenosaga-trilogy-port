@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "launcher.h"
 
@@ -291,8 +292,11 @@ static void add_media(MediaList *l, const char *path, uint64_t offset, uint32_t 
 /* The archive directory: from byte 1, records [flags][...] until a zero
  * flags byte. flags & 0x80: a directory, [flags][levels up][name]; else a
  * file, [flags][name][lbn offset:3][stored bytes:4] (+ [size:3] when flags &
- * 0x40: packed). The record length (name included) is flags & 0x3f. */
-static void walk_table(MediaList *l, const uint8_t *t, uint32_t len, uint64_t table_lba)
+ * 0x40: packed). The record length (name included) is flags & 0x3f.
+ * Calls cb for every file with its path (dir\\name), offset and stored size. */
+typedef void (*TableCb)(void *ctx, const char *path, uint64_t offset, uint32_t size, int packed);
+
+static void walk_table(const uint8_t *t, uint32_t len, uint64_t table_lba, TableCb cb, void *ctx)
 {
     char dirs[16][160];
     int depth = 0;
@@ -332,20 +336,26 @@ static void walk_table(MediaList *l, const uint8_t *t, uint32_t len, uint64_t ta
                 path[k++] = (char)t[j];
             path[k] = 0;
             r = t + i + ln;
-            if (!(fl & 0x40)) {     /* packed files are never movies or streams */
+            {
                 uint32_t off = r[0] | r[1] << 8 | r[2] << 16;
 
-                add_media(l, path, (table_lba + off) * SECTOR, le32(r + 3));
+                cb(ctx, path, (table_lba + off) * SECTOR, le32(r + 3), (fl & 0x40) != 0);
             }
             i += ln + 7 + ((fl & 0x40) ? 3 : 0);
         }
     }
 }
 
-int disc_media(Disc *d, DiscFile **out)
+static void media_cb(void *ctx, const char *path, uint64_t offset, uint32_t size, int packed)
 {
-    MediaList l = { 0 };
+    if (!packed)                /* packed files are never movies or streams */
+        add_media(ctx, path, offset, size);
+}
 
+/* Calls cb for the files of every archive directory (XENOSAGA.n0) on the disc,
+ * layer 0 first, in the order of the root directory: the game's lookup order. */
+static void walk_archives(Disc *d, TableCb cb, void *ctx)
+{
     for (int layer = 0; layer < d->layers; layer++) {
         Rec *r;
         int n = records(d, d->base[layer], d->root[layer], d->root_size[layer], &r);
@@ -363,11 +373,64 @@ int disc_media(Disc *d, DiscFile **out)
             if (!(t = malloc(r[i].size)))
                 continue;
             if (disc_read(d, (uint64_t)(d->base[layer] + r[i].lba) * SECTOR, t, r[i].size) == 0)
-                walk_table(&l, t, r[i].size, d->base[layer] + r[i].lba);
+                walk_table(t, r[i].size, d->base[layer] + r[i].lba, cb, ctx);
             free(t);
         }
         free(r);
     }
+}
+
+typedef struct ArcList {
+    DiscArcFile *v;
+    int n, cap;
+} ArcList;
+
+static void arc_cb(void *ctx, const char *path, uint64_t offset, uint32_t size, int packed)
+{
+    ArcList *l = ctx;
+
+    if (l->n == l->cap) {
+        DiscArcFile *nv = realloc(l->v, (size_t)(l->cap = l->cap ? l->cap * 2 : 4096) * sizeof(DiscArcFile));
+
+        if (!nv)
+            return;
+        l->v = nv;
+    }
+    snprintf(l->v[l->n].path, sizeof(l->v[l->n].path), "%s", path);
+    l->v[l->n].offset = offset;
+    l->v[l->n].size = size;
+    l->v[l->n].packed = packed;
+    l->n++;
+}
+
+int disc_archive_files(Disc *d, DiscArcFile **out)
+{
+    ArcList l = { 0 };
+
+    walk_archives(d, arc_cb, &l);
+    *out = l.v;
+    return l.v ? l.n : -1;
+}
+
+const DiscArcFile *disc_find_file(const DiscArcFile *files, int n, const char *path)
+{
+    char want[256];
+    size_t k = 0;
+
+    for (const char *p = path; *p && k < sizeof(want) - 1; p++)
+        want[k++] = *p == '/' ? '\\' : *p;
+    want[k] = 0;
+    for (int i = 0; i < n; i++)     /* the first one wins, like the game's lookup */
+        if (!strcasecmp(files[i].path, want))
+            return &files[i];
+    return NULL;
+}
+
+int disc_media(Disc *d, DiscFile **out)
+{
+    MediaList l = { 0 };
+
+    walk_archives(d, media_cb, &l);
     /* loose files too (a depth-limited walk of each layer) */
     for (int layer = 0; layer < d->layers; layer++) {
         struct { uint32_t lba, size; int depth; } stack[256];

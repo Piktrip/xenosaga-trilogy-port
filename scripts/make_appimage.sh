@@ -10,6 +10,7 @@
 # optional download (mods/ep1/theatre.pak). scripts/check_no_game_data.sh runs
 # at the end and the build fails if it finds bytes of the game's programs.
 # --personal also packs theatre.pak (for your own machines; don't publish it).
+# LANG_PACKS=<folder> also packs the language packs in it (see README, Languages).
 #
 # Needs: games/ep1, games/ep2 and games/ep3 /build-pc/xenosaga built
 # (scripts/update.sh), appimagetool (APPIMAGETOOL) and the runtime (RUNTIME).
@@ -86,6 +87,18 @@ cp games/ep1/pc/data/theatre_names.txt "$APPDIR/usr/share/xenosaga-pc/"
 # xenosaga2 before <textures>/ignore.txt; without it SLUS-20892 packs draw white text)
 [ -f games/ep2/pc/data/hdtex_ignore.txt ] && cp games/ep2/pc/data/hdtex_ignore.txt "$APPDIR/usr/share/xenosaga-pc/"
 [ -n "$PERSONAL" ] && cp games/ep1/pc/data/theatre.pak "$APPDIR/usr/share/xenosaga-pc/"
+# language packs (agent2translate's `a2t pack`; no game data, checked below with
+# everything else): LANG_PACKS=<folder with one folder per pack>. The PS2
+# program patches (ps2/) are for disc images and stay out.
+if [ -n "${LANG_PACKS:-}" ]; then
+    for pk in "$LANG_PACKS"/*/; do
+        [ -f "$pk/language.json" ] || continue
+        dst="$APPDIR/usr/share/xenosaga-pc/lang/$(basename "$pk")"
+        mkdir -p "$dst"
+        cp -r "$pk"/language.json "$pk"/strings.json "$pk"/files "$dst/"
+        [ -d "$pk/font" ] && cp -r "$pk/font" "$dst/"
+    done
+fi
 cp /usr/share/licenses/noto-fonts/LICENSE "$APPDIR/usr/share/doc/xenosaga-pc/NotoSans-LICENSE.txt" 2>/dev/null || true
 cp /usr/share/licenses/libarchive/BSD-2-Clause.txt "$APPDIR/usr/share/doc/xenosaga-pc/libarchive-LICENSE.txt" 2>/dev/null || true
 cp /usr/share/licenses/curl/COPYING "$APPDIR/usr/share/doc/xenosaga-pc/curl-LICENSE.txt" 2>/dev/null || true

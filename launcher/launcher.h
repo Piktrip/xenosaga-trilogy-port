@@ -32,6 +32,7 @@ int lp_isdir(const char *path);
 long long lp_filesize(const char *path);
 int lp_replace(const char *from, const char *to);   /* 0 = ok */
 int lp_remove(const char *path);
+int lp_rmdir(const char *path);                     /* an empty folder; 0 = ok */
 int lp_cpus(void);
 void lp_setenv(const char *name, const char *value);    /* NULL value unsets */
 int lp_writable_dir(const char *path);
@@ -81,6 +82,45 @@ int disc_read(Disc *d, uint64_t offset, void *buf, size_t n);         /* 0 = ok 
 /* Copies SYSTEM.CNF, SLUS_204.69, OV*.OVL and IOP/ into out_dir. */
 int disc_extract_loose(Disc *d, const char *out_dir, char *err, size_t errsize);
 int disc_media(Disc *d, DiscFile **out);    /* movies and streams; count, or -1 */
+
+/* Every file of the game's archive directories (XENOSAGA.n0), in lookup order. */
+typedef struct DiscArcFile {
+    char path[160];         /* scene\ST0010.evt, umn\0040.uml, font0.tex */
+    uint64_t offset;        /* bytes from the start of the image */
+    uint32_t size;          /* stored bytes */
+    int packed;             /* ARX-packed (stored size is not the file size) */
+} DiscArcFile;
+int disc_archive_files(Disc *d, DiscArcFile **out);     /* count, or -1 */
+/* The first file with this path (case does not matter, / or \); NULL if none. */
+const DiscArcFile *disc_find_file(const DiscArcFile *files, int n, const char *path);
+
+/* ---- langpack.c ---- */
+/* A language pack (agent2translate's `a2t pack`, format a2t-langpack 1): a
+ * folder with language.json, strings.json and BPS patches. It holds no game
+ * data: the translated files are made from the player's own disc. */
+typedef struct LangPack {
+    char dir[LP_PATH];      /* the folder with language.json */
+    char game[8];           /* ep1 */
+    char disc[16];          /* SLUS-20469 */
+    char lang[16];          /* de */
+    char name[64];          /* Deutsch */
+    char version[32];
+    char authors[160];
+    int translated, total;  /* lines */
+    int nfiles;             /* archive files it changes */
+} LangPack;
+/* Finds the packs in the subfolders of each of dirs for this game (ep1) and
+ * disc (SLUS-20469); the first pack of a language wins. Returns the count. */
+int langpack_scan(const char *const *dirs, int ndirs, const char *game, const char *disc, LangPack **out);
+/* Writes the pack's archive files, made from the disc, into out_dir (same
+ * paths, / as separator); does nothing when out_dir already holds this pack
+ * for this disc. progress (may be NULL) gets done/total. 0 = ok. */
+int langpack_apply(const LangPack *p, Disc *d, const char *out_dir,
+                   void (*progress)(void *ctx, int done, int total), void *ctx, char *err, size_t errsize);
+/* BPS (beat) patch: source -> *out (malloc). 0 = ok, else err says why. */
+int bps_apply(const uint8_t *src, size_t src_n, const uint8_t *patch, size_t patch_n, uint8_t **out,
+              size_t *out_n, char *err, size_t errsize);
+uint32_t lp_crc32(const uint8_t *p, size_t n);
 
 /* ---- convert.c ---- */
 typedef struct Conv Conv;

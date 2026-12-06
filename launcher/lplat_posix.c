@@ -102,6 +102,7 @@ long long lp_filesize(const char *path)
 
 int lp_replace(const char *from, const char *to) { return rename(from, to); }
 int lp_remove(const char *path) { return unlink(path); }
+int lp_rmdir(const char *path) { return rmdir(path); }
 
 int lp_cpus(void)
 {

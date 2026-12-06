@@ -212,6 +212,36 @@ mods and add-ons live outside the AppImage, so switching versions never
 touches them. The update settings and the chosen version are in
 `~/.config/xenosaga-pc/updates.ini`.
 
+### Languages
+
+Translations come as **language packs**, made with
+agent2translate (`a2t pack`). A pack holds no game data:
+only the translated text and instructions for changing the original files.
+When you choose a language and press Launch, the launcher makes the translated
+game files from **your own disc**, once (a second or two), and keeps them in
+`~/.local/share/xenosaga-pc/game/lang/<ep>-<lang>/`.
+
+- Launcher → **Language**: Left/Right picks *English (original)* or one of the
+  packs found for this episode and disc. It is remembered per episode.
+- Packs are looked for, in this order (the first pack of a language wins), in
+  `~/.local/share/xenosaga-pc/lang/`, in a `lang/` folder next to the AppImage,
+  and among the packs the AppImage brings. Put a pack's folder (the one with
+  `language.json`) into one of them.
+- Before anything is written, every file is checked: it must be on your disc,
+  its size and CRC32 must be those the pack was made for, and the result must
+  match the pack's CRC32. A pack for another disc or version is refused with a
+  message, and the game starts only after you choose again.
+- Adding a language needs no code: translate with agent2translate, run
+  `a2t pack --lang <code>`, share the pack folder.
+- The game is told about the chosen pack through `XENO_PC_LANG` (code),
+  `XENO_PC_LANG_DIR` (the translated files, archive paths with `/`) and
+  `XENO_PC_LANG_PACK` (the pack folder: `strings.json` with the program texts,
+  `font/` with glyphs the pack draws itself). Episode I reads them from its
+  `langpack` branch on (xenosaga-ep1-port, pc/README.md "Language packs"): the
+  translated files come through a virtual disc, the program texts are written
+  into the game's string buffers at start-up. Older game builds ignore them and
+  start in English.
+
 ### Saves and settings
 
 | | Location |
@@ -344,7 +374,8 @@ decompilation repositories publish.
 ## Layout
 
 ```
-launcher/        the launcher (C + SDL2, 32-bit like the games); addons.c: add-on installer
+launcher/        the launcher (C + SDL2, 32-bit like the games); addons.c: add-on installer;
+                 langpack.c: language packs (BPS patches applied to the disc's files)
 appimage/AppRun  the AppImage entry point
 recomplauncher.json  RecompLauncher setup (discs, saves, settings), packed into the AppImage
 scripts/         update.sh, make_appimage.sh, check_no_game_data.{sh,py}, find_runs.c

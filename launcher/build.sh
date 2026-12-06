@@ -19,5 +19,5 @@ LIBS=($(PKG_CONFIG_PATH=/usr/lib32/pkgconfig pkg-config --libs sdl2) -lm -lpthre
 if [ ! -f "$OUT/font_atlas.h" ] || [ mkfont.py -nt "$OUT/font_atlas.h" ]; then
     python3 mkfont.py "$FONT" "$FONT_BOLD" "$OUT/font_atlas.h" 64
 fi
-"${CC:-gcc}" "${CFLAGS[@]}" -I"$OUT" -I. -o "$OUT/xenosaga-launcher" launcher.c disc.c convert.c addons.c mcimport.c update.c lplat_posix.c "${LIBS[@]}"
+"${CC:-gcc}" "${CFLAGS[@]}" -I"$OUT" -I. -o "$OUT/xenosaga-launcher" launcher.c disc.c langpack.c convert.c addons.c mcimport.c update.c lplat_posix.c "${LIBS[@]}"
 echo "$OUT/xenosaga-launcher"

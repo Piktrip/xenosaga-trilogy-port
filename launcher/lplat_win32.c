@@ -135,10 +135,13 @@ long long lp_filesize(const char *path)
 
 int lp_replace(const char *from, const char *to)
 {
-    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+    if (MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return 0;
+    return MoveFileA(from, to) ? 0 : -1;    /* folders: REPLACE_EXISTING is not allowed for them */
 }
 
 int lp_remove(const char *path) { return DeleteFileA(path) ? 0 : -1; }
+int lp_rmdir(const char *path) { return RemoveDirectoryA(path) ? 0 : -1; }
 
 int lp_cpus(void)
 {
