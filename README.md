@@ -1,5 +1,7 @@
 # Xenosaga Trilogy Port
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **Xenosaga Trilogy Port** is a native Linux port of the Xenosaga games for the
 PlayStation 2, with one launcher and one AppImage for the whole trilogy.
 
@@ -77,6 +79,22 @@ streamed music into `mods/ep1/Original` (about 2 minutes and 6 GB), once.
 Needs a 64-bit Linux with OpenGL graphics. On NVIDIA laptops, also the 32-bit
 NVIDIA GL library (Pop!_OS/Ubuntu: `sudo apt install libnvidia-gl-<version>:i386`;
 the launcher tells you when it is missing).
+
+### Playing from RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) can install and update the port
+for you. Each release carries a `recomplauncher.json`, so Episode I and
+Episode II each get their own tile there:
+
+- Easy Setup asks for your own disc images (Episode I, or Episode II's two
+  discs) and checks their serials. No game data comes with the port.
+- Play starts the episode straight away. The window above opens only when
+  something still needs doing, like Episode I's first-time conversion.
+- The options (fullscreen, renderer, widescreen, internal resolution,
+  Episode I's movies) are on the game's page too.
+- Saves, settings, logs and mods stay in the launcher's folder for the game
+  (`recompdata/`), so RecompLauncher can back them up and keep them through
+  updates. They are kept apart from a separately run AppImage's.
 
 ### Remapping controls
 
@@ -171,6 +189,10 @@ before writing anything.
 | Mod Options defaults, per game | `~/.local/share/xenosaga-pc/ep1/`, `.../ep2/` |
 | Launcher settings (game, discs, options per game) | `~/.config/xenosaga-pc/trilogy.ini` |
 | Log of the last run | `~/.local/share/xenosaga-pc/last-run.log` |
+
+Started from RecompLauncher, all of these are in the game's `recompdata/`
+folder instead (the launcher settings in `recompdata/config/`, mods in
+`recompdata/mods/`).
 
 Coming from the Episode I-only AppImage: your saves stay where they are. On
 first start the launcher takes over `launcher.ini`, moves `autosave/` to
@@ -292,6 +314,7 @@ decompilation repositories publish.
 ```
 launcher/        the launcher (C + SDL2, 32-bit like the games); addons.c: add-on installer
 appimage/AppRun  the AppImage entry point
+recomplauncher.json  RecompLauncher setup (discs, saves, settings), packed into the AppImage
 scripts/         update.sh, make_appimage.sh, check_no_game_data.{sh,py}, find_runs.c
 games.conf       which repository/branch each game comes from
 games/           the game worktrees (not tracked here)
