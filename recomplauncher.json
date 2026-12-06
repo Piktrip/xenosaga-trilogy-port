@@ -1,0 +1,175 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Xenosaga Trilogy Port",
+  "repo": "xenosagaport/xenosaga-trilogy-port",
+  "inputs": [
+    {
+      "id": "ep1",
+      "label": "Xenosaga Episode I (USA, SLUS-20469), disc image (.iso)",
+      "help": "Your own NTSC-U disc. No game data comes with this port.",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-20469"] }
+    },
+    {
+      "id": "ep2disc1",
+      "label": "Disc 1: Xenosaga Episode II (USA, SLUS-20892), disc image (.iso)",
+      "help": "Your own NTSC-U disc. No game data comes with this port.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-20892"] }
+    },
+    {
+      "id": "ep2disc2",
+      "label": "Disc 2: Xenosaga Episode II (USA, SLUS-21133), disc image (.iso)",
+      "help": "Your own NTSC-U disc. No game data comes with this port.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-21133"] }
+    }
+  ],
+  "start": {
+    "program": ["Xenosaga-Trilogy-x86_64.AppImage"],
+    "args": ["--auto"]
+  },
+  "games": [
+    {
+      "id": "ep1",
+      "name": "Xenosaga Episode I: Der Wille zur Macht",
+      "args": ["--game=ep1", "{input:ep1}"],
+      "inputs": ["ep1"]
+    },
+    {
+      "id": "ep2",
+      "name": "Xenosaga Episode II: Jenseits von Gut und Böse",
+      "args": ["--game=ep2", "{input:ep2disc1}", "{input:ep2disc2}"],
+      "inputs": ["ep2disc1", "ep2disc2"]
+    }
+  ],
+  "saves": [
+    "{data}/memcard0",
+    "{data}/autosaves",
+    "{data}/ep1/mod-options.dat",
+    "{data}/ep1/controls.txt",
+    "{data}/ep2/mod-options.dat",
+    "{data}/ep2/controls.txt",
+    "{data}/config/trilogy.ini"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/config/trilogy.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "choices": [
+        { "label": "On", "set": { "fullscreen": "1" } },
+        { "label": "Off", "set": { "fullscreen": "0" } }
+      ],
+      "defaults": { "fullscreen": "1" }
+    },
+    {
+      "id": "ep1-renderer",
+      "label": "Renderer",
+      "group": "Episode I",
+      "help": "OpenGL draws on the graphics card and can draw above the PS2's resolution. Software is slower but works everywhere.",
+      "choices": [
+        { "label": "OpenGL", "set": { "ep1.renderer": "gl" } },
+        { "label": "Software", "set": { "ep1.renderer": "software" } }
+      ],
+      "defaults": { "ep1.renderer": "gl" }
+    },
+    {
+      "id": "ep1-widescreen",
+      "label": "Widescreen",
+      "group": "Episode I",
+      "help": "16:9 shows more of the scene instead of stretching it.",
+      "choices": [
+        { "label": "16:9", "set": { "ep1.widescreen": "1" } },
+        { "label": "4:3", "set": { "ep1.widescreen": "0" } }
+      ],
+      "defaults": { "ep1.widescreen": "1" }
+    },
+    {
+      "id": "ep1-scale",
+      "label": "Internal Resolution",
+      "group": "Episode I",
+      "help": "How many times the PS2's resolution OpenGL draws at. Automatic picks it from your display on the next start.",
+      "when": { "ep1.renderer": "gl" },
+      "choices": [
+        { "label": "Automatic", "set": { "ep1.scale": "0" } },
+        { "label": "1x (PS2)", "set": { "ep1.scale": "1" } },
+        { "label": "2x", "set": { "ep1.scale": "2" } },
+        { "label": "3x", "set": { "ep1.scale": "3" } },
+        { "label": "4x", "set": { "ep1.scale": "4" } },
+        { "label": "5x", "set": { "ep1.scale": "5" } },
+        { "label": "6x", "set": { "ep1.scale": "6" } }
+      ],
+      "defaults": { "ep1.scale": "0" }
+    },
+    {
+      "id": "ep1-movies",
+      "label": "Movies",
+      "group": "Episode I",
+      "help": "From the disc plays them straight from your disc image. Copy converts them into the mods folder once (about 5.7 GB), for replacing them with upscaled movies.",
+      "choices": [
+        { "label": "Copy to the mods folder", "set": { "ep1.movies": "copy" } },
+        { "label": "From the disc", "set": { "ep1.movies": "disc" } }
+      ],
+      "defaults": { "ep1.movies": "copy" }
+    },
+    {
+      "id": "ep2-renderer",
+      "label": "Renderer",
+      "group": "Episode II",
+      "help": "OpenGL draws on the graphics card and can draw above the PS2's resolution. Software is slower but works everywhere.",
+      "choices": [
+        { "label": "OpenGL", "set": { "ep2.renderer": "gl" } },
+        { "label": "Software", "set": { "ep2.renderer": "software" } }
+      ],
+      "defaults": { "ep2.renderer": "gl" }
+    },
+    {
+      "id": "ep2-widescreen",
+      "label": "Widescreen",
+      "group": "Episode II",
+      "help": "16:9 shows more of the scene instead of stretching it.",
+      "choices": [
+        { "label": "16:9", "set": { "ep2.widescreen": "1" } },
+        { "label": "4:3", "set": { "ep2.widescreen": "0" } }
+      ],
+      "defaults": { "ep2.widescreen": "1" }
+    },
+    {
+      "id": "ep2-scale",
+      "label": "Internal Resolution",
+      "group": "Episode II",
+      "help": "How many times the PS2's resolution OpenGL draws at. Automatic picks it from your display on the next start.",
+      "when": { "ep2.renderer": "gl" },
+      "choices": [
+        { "label": "Automatic", "set": { "ep2.scale": "0" } },
+        { "label": "1x (PS2)", "set": { "ep2.scale": "1" } },
+        { "label": "2x", "set": { "ep2.scale": "2" } },
+        { "label": "3x", "set": { "ep2.scale": "3" } },
+        { "label": "4x", "set": { "ep2.scale": "4" } },
+        { "label": "5x", "set": { "ep2.scale": "5" } },
+        { "label": "6x", "set": { "ep2.scale": "6" } }
+      ],
+      "defaults": { "ep2.scale": "0" }
+    }
+  ],
+  "folders": {
+    "saves": [{ "path": "{data}/memcard0" }],
+    "logs": [{ "path": "{data}" }],
+    "mods": [{ "path": "{data}/mods" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "help": "One folder per game (ep1, ep2): HD textures, upscaled movies and add-on packs.", "open": "mods" },
+    { "id": "saves", "label": "Open Memory Card", "help": "Memory card 1, shared by every episode like a real PS2 card.", "open": "saves" }
+  ]
+}
