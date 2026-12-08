@@ -685,6 +685,8 @@ static void curl_argv(const char **a, int *n, const char *out, const char *url, 
     a[(*n)++] = "=https";
     a[(*n)++] = "--connect-timeout";
     a[(*n)++] = "10";
+    a[(*n)++] = "--retry";                  /* a dropped connection or slow name lookup */
+    a[(*n)++] = "2";
     if (big) {                              /* give up on a stalled download, not a slow one */
         a[(*n)++] = "--speed-limit";
         a[(*n)++] = "2000";
