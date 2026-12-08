@@ -199,6 +199,9 @@ for the **Updates** screen:
 - **Show Steam Deck test versions** also lists the test builds made for Steam
   Deck problems (pre-releases).
 
+Started from RecompLauncher (`RECOMPLAUNCHER=1`), the launcher shows no
+Updates screen and checks nothing: RecompLauncher installs the updates.
+
 Only the public release list is fetched from GitHub, with a generic
 User-Agent; nothing about you or your computer is sent. Settings, saves,
 mods and add-ons live outside the AppImage, so switching versions never

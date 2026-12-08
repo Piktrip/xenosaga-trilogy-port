@@ -1549,8 +1549,19 @@ static void switch_game(int g, char *err, size_t errsize)
     }
 }
 
+/* RecompLauncher installs and updates the port itself and forbids a
+ * self-update under it (RECOMPLAUNCHER=1): no update check, no Updates screen. */
+static int updates_off(void)
+{
+    const char *e = getenv("RECOMPLAUNCHER");
+
+    return e && *e && strcmp(e, "0");
+}
+
 static int row_visible(int r)
 {
+    if (r == R_UPDATE && updates_off())
+        return 0;
     if (r == R_SCALE && !G.gl)
         return 0;
     if (r == R_DISC2 && GI.discs < 2)
@@ -1585,7 +1596,8 @@ static int options(void)
         background();
         nhits = 0;
         header("PC port  \xc2\xb7  settings");
-        update_pill(sel);
+        if (!updates_off())
+            update_pill(sel);
         game_cards(sel, 140);
         value_row(R_RENDERER, sel, y, "Renderer", G.gl ? "OpenGL (graphics card)" : "Software (processor)", 1);
         y += ROW_STEP;
@@ -3673,7 +3685,7 @@ int main(int argc, char **argv)
     if (set.game == 0 && !disc_err[0][0] && prepare(err, sizeof(err)) != 0)
         snprintf(disc_err[0], sizeof(disc_err[0]), "%s", err);
     save_settings();
-    if (set.up_check)
+    if (set.up_check && !updates_off())
         up_check_start();       /* in the background; quiet when offline */
     if (addon_arg)
         install_addon(addon_arg);
