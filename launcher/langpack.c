@@ -254,7 +254,8 @@ static char *jstring(const char **p)
         case 'u': {
             unsigned cp, lo;
 
-            if (i + 4 >= n || hex4(s + i + 1, &cp)) {
+            /* The reader stores strings without a separate length. */
+            if (i + 4 >= n || hex4(s + i + 1, &cp) || !cp) {
                 free(o);
                 return NULL;
             }
@@ -440,6 +441,20 @@ static void copy_str(char *dst, size_t n, const char *s)
     dst[k] = 0;
 }
 
+int langpack_valid_code(const char *code)
+{
+    if (!code || !*code)
+        return 0;
+    for (size_t i = 0; code[i]; i++) {
+        unsigned char c = code[i];
+
+        if (i >= LP_LANG_CODE_SIZE - 1 ||
+            !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return 0;
+    }
+    return 1;
+}
+
 int langpack_scan(const char *const *dirs, int ndirs, const char *game, const char *disc, LangPack **out)
 {
     LangPack *v = NULL;
@@ -464,7 +479,7 @@ int langpack_scan(const char *const *dirs, int ndirs, const char *game, const ch
             if (!(j = read_manifest(dir, NULL)))
                 continue;
             lang = jstr(j, "lang");
-            if (!lang || !jstr(j, "game") || strcmp(jstr(j, "game"), game) ||
+            if (!langpack_valid_code(lang) || !jstr(j, "game") || strcmp(jstr(j, "game"), game) ||
                 (disc && jstr(j, "disc") && strcmp(jstr(j, "disc"), disc))) {
                 jfree(j);
                 continue;
@@ -481,7 +496,7 @@ int langpack_scan(const char *const *dirs, int ndirs, const char *game, const ch
             snprintf(v[n].dir, sizeof(v[n].dir), "%s", dir);
             copy_str(v[n].game, sizeof(v[n].game), game);
             copy_str(v[n].disc, sizeof(v[n].disc), jstr(j, "disc"));
-            copy_str(v[n].lang, sizeof(v[n].lang), lang);
+            strcpy(v[n].lang, lang);
             copy_str(v[n].name, sizeof(v[n].name), jstr(j, "name") ? jstr(j, "name") : lang);
             copy_str(v[n].version, sizeof(v[n].version), jstr(j, "version"));
             if ((a = jget(j, "authors")) && a->type == J_ARR) {
@@ -527,29 +542,49 @@ static int safe_rel(const char *p)
     return 1;
 }
 
-static void rm_tree(const char *dir)
+static int rm_tree(const char *dir)
 {
     LpDirEnt *e;
-    int n = lp_list_dir(dir, &e);
+    char p[LP_PATH];
+    size_t len = strlen(dir);
+    int n, rc = 0;
+
+    /* A trailing slash can make the OS follow a directory link. */
+    while (len && (dir[len - 1] == LP_SEP || dir[len - 1] == '/'))
+        len--;
+    if (!len || len >= sizeof(p))
+        return -1;
+    if (dir[len]) {
+#ifdef _WIN32
+        if (len == 2 && dir[1] == ':')
+            return -1;
+#endif
+        memcpy(p, dir, len);
+        p[len] = 0;
+        return rm_tree(p);
+    }
+    switch (lp_path_kind(dir)) {
+    case LP_PATH_MISSING: return 0;
+    case LP_PATH_LINK: return lp_remove(dir);
+    case LP_PATH_DIR_LINK: return lp_rmdir(dir);
+    case LP_PATH_DIR: break;
+    default: return -1;
+    }
+    if ((n = lp_list_dir_all(dir, &e)) < 0)
+        return -1;
 
     for (int i = 0; i < n; i++) {
-        char p[LP_PATH];
-
-        snprintf(p, sizeof(p), "%s%c%s", dir, LP_SEP, e[i].name);
-        if (e[i].is_dir)
-            rm_tree(p);
+        if ((size_t)snprintf(p, sizeof(p), "%s%c%s", dir, LP_SEP, e[i].name) >= sizeof(p))
+            rc = -1;
+        else if (e[i].is_link)
+            rc |= e[i].is_dir ? lp_rmdir(p) : lp_remove(p);
+        else if (e[i].is_dir)
+            rc |= rm_tree(p);
         else
-            lp_remove(p);
+            rc |= lp_remove(p);
     }
     free(e);
-    {   /* lp_list_dir skips dot files: the stamp has to go by name, or the
-         * folder stays and the rename of the rebuilt one fails */
-        char p[LP_PATH];
-
-        snprintf(p, sizeof(p), "%s%c.source", dir, LP_SEP);
-        lp_remove(p);
-    }
-    lp_rmdir(dir);
+    return rc ? -1 : lp_rmdir(dir);
 }
 
 static void stamp_text(char *o, size_t n, const LangPack *p, Disc *d, uint32_t crc)
@@ -563,7 +598,7 @@ static void stamp_text(char *o, size_t n, const LangPack *p, Disc *d, uint32_t c
 int langpack_apply(const LangPack *p, Disc *d, const char *out_dir,
                    void (*progress)(void *ctx, int done, int total), void *ctx, char *err, size_t errsize)
 {
-    char stamp[LP_PATH * 2 + 200], tmp[LP_PATH + 16], sp[LP_PATH + 32], old[sizeof(stamp)];
+    char stamp[LP_PATH * 2 + 200], tmp[LP_PATH], sp[LP_PATH + 32], old[sizeof(stamp)];
     uint32_t crc = 0;
     J *j;
     const J *files;
@@ -577,7 +612,7 @@ int langpack_apply(const LangPack *p, Disc *d, const char *out_dir,
     }
     stamp_text(stamp, sizeof(stamp), p, d, crc);
     snprintf(sp, sizeof(sp), "%s%c.source", out_dir, LP_SEP);
-    if ((f = fopen(sp, "rb"))) {
+    if (lp_path_kind(out_dir) == LP_PATH_DIR && (f = fopen(sp, "rb"))) {
         size_t n = fread(old, 1, sizeof(old) - 1, f);
 
         old[n] = 0;
@@ -598,8 +633,14 @@ int langpack_apply(const LangPack *p, Disc *d, const char *out_dir,
         snprintf(err, errsize, "The disc's archive directory could not be read.");
         goto out;
     }
-    snprintf(tmp, sizeof(tmp), "%s.new", out_dir);
-    rm_tree(tmp);
+    if ((size_t)snprintf(tmp, sizeof(tmp), "%s.new", out_dir) >= sizeof(tmp)) {
+        snprintf(err, errsize, "The language pack output path is too long.");
+        goto out;
+    }
+    if (rm_tree(tmp) != 0) {
+        snprintf(err, errsize, "Cannot remove %s", tmp);
+        goto out;
+    }
     if (lp_mkdirs(tmp) != 0) {
         snprintf(err, errsize, "Cannot create %s", tmp);
         goto out;
@@ -676,7 +717,10 @@ int langpack_apply(const LangPack *p, Disc *d, const char *out_dir,
         snprintf(err, errsize, "Could not write %s", sp);
         goto fail;
     }
-    rm_tree(out_dir);
+    if (rm_tree(out_dir) != 0) {
+        snprintf(err, errsize, "Cannot remove %s", out_dir);
+        goto fail;
+    }
     if (lp_replace(tmp, out_dir) != 0) {
         snprintf(err, errsize, "Could not rename %s", tmp);
         goto fail;

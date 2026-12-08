@@ -235,8 +235,8 @@ game files from **your own disc**, once (a second or two), and keeps them in
   `a2t pack --lang <code>`, share the pack folder.
 - The game is told about the chosen pack through `XENO_PC_LANG` (code),
   `XENO_PC_LANG_DIR` (the translated files, archive paths with `/`) and
-  `XENO_PC_LANG_PACK` (the pack folder: `strings.json` with the program texts,
-  `font/` with glyphs the pack draws itself). Episode I reads them from its
+  `XENO_PC_LANG_PACK` (the pack folder with `strings.json` for program texts
+  and `movies.json` for movie subtitles). Episode I reads them from its
   `langpack` branch on (xenosaga-ep1-port, pc/README.md "Language packs"): the
   translated files come through a virtual disc, the program texts are written
   into the game's string buffers at start-up. Older game builds ignore them and

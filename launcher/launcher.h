@@ -12,6 +12,7 @@
 #include <stdio.h>
 
 #define LP_PATH 1024
+#define LP_LANG_CODE_SIZE 16
 
 #ifdef _WIN32
 #define LP_SEP '\\'
@@ -33,6 +34,8 @@ long long lp_filesize(const char *path);
 int lp_replace(const char *from, const char *to);   /* 0 = ok */
 int lp_remove(const char *path);
 int lp_rmdir(const char *path);                     /* an empty folder; 0 = ok */
+enum { LP_PATH_MISSING, LP_PATH_FILE, LP_PATH_DIR, LP_PATH_LINK, LP_PATH_DIR_LINK };
+int lp_path_kind(const char *path);                 /* does not follow the final link; -1 on error */
 int lp_cpus(void);
 void lp_setenv(const char *name, const char *value);    /* NULL value unsets */
 int lp_writable_dir(const char *path);
@@ -54,8 +57,10 @@ int lp_exec(const char *const argv[]);
 typedef struct LpDirEnt {
     char name[256];
     int is_dir;
+    int is_link;
 } LpDirEnt;
 int lp_list_dir(const char *dir, LpDirEnt **out);   /* sorted: folders first; -1 when unreadable */
+int lp_list_dir_all(const char *dir, LpDirEnt **out);   /* also lists hidden entries, without following links */
 int lp_roots(LpDirEnt **out);                       /* places to start browsing from */
 
 /* ---- disc.c ---- */
@@ -102,13 +107,14 @@ typedef struct LangPack {
     char dir[LP_PATH];      /* the folder with language.json */
     char game[8];           /* ep1 */
     char disc[16];          /* SLUS-20469 */
-    char lang[16];          /* de */
+    char lang[LP_LANG_CODE_SIZE];   /* de */
     char name[64];          /* Deutsch */
     char version[32];
     char authors[160];
     int translated, total;  /* lines */
     int nfiles;             /* archive files it changes */
 } LangPack;
+int langpack_valid_code(const char *code);
 /* Finds the packs in the subfolders of each of dirs for this game (ep1) and
  * disc (SLUS-20469); the first pack of a language wins. Returns the count. */
 int langpack_scan(const char *const *dirs, int ndirs, const char *game, const char *disc, LangPack **out);

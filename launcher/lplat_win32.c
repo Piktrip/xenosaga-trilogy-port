@@ -124,6 +124,20 @@ int lp_isdir(const char *path)
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+int lp_path_kind(const char *path)
+{
+    DWORD a = GetFileAttributesA(path);
+
+    if (a == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+
+        return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? LP_PATH_MISSING : -1;
+    }
+    if (a & FILE_ATTRIBUTE_REPARSE_POINT)
+        return a & FILE_ATTRIBUTE_DIRECTORY ? LP_PATH_DIR_LINK : LP_PATH_LINK;
+    return a & FILE_ATTRIBUTE_DIRECTORY ? LP_PATH_DIR : LP_PATH_FILE;
+}
+
 long long lp_filesize(const char *path)
 {
     WIN32_FILE_ATTRIBUTE_DATA d;
@@ -405,21 +419,26 @@ static int cmp_ent(const void *a, const void *b)
     return _stricmp(x->name, y->name);
 }
 
-int lp_list_dir(const char *dir, LpDirEnt **out)
+static int list_dir(const char *dir, LpDirEnt **out, int all)
 {
-    char pat[LP_PATH];
+    char pat[LP_PATH + 2];
     WIN32_FIND_DATAA fd;
     HANDLE h;
     LpDirEnt *v = NULL;
     int n = 0, cap = 0;
 
     *out = NULL;
-    snprintf(pat, sizeof(pat), "%s%s*", dir, dir[0] && dir[strlen(dir) - 1] == '\\' ? "" : "\\");
+    if ((size_t)snprintf(pat, sizeof(pat), "%s%s*", dir,
+                         dir[0] && dir[strlen(dir) - 1] == '\\' ? "" : "\\") >= sizeof(pat))
+        return -1;
     h = FindFirstFileA(pat, &fd);
     if (h == INVALID_HANDLE_VALUE)
-        return -1;
+        return all && GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : -1;
     do {
-        if (fd.cFileName[0] == '.' || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+        DWORD a = fd.dwFileAttributes;
+
+        if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..") ||
+            (!all && (fd.cFileName[0] == '.' || (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))))
             continue;
         if (n == cap) {
             LpDirEnt *nv = realloc(v, (size_t)(cap = cap ? cap * 2 : 64) * sizeof(*v));
@@ -428,15 +447,21 @@ int lp_list_dir(const char *dir, LpDirEnt **out)
                 break;
             v = nv;
         }
-        snprintf(v[n].name, sizeof(v[n].name), "%s", fd.cFileName);
-        v[n].is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if ((size_t)snprintf(v[n].name, sizeof(v[n].name), "%s", fd.cFileName) >= sizeof(v[n].name) && all)
+            continue;
+        v[n].is_dir = (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        v[n].is_link = (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
         n++;
     } while (FindNextFileA(h, &fd));
     FindClose(h);
-    qsort(v, (size_t)n, sizeof(*v), cmp_ent);
+    if (n > 1)
+        qsort(v, (size_t)n, sizeof(*v), cmp_ent);
     *out = v;
     return n;
 }
+
+int lp_list_dir(const char *dir, LpDirEnt **out) { return list_dir(dir, out, 0); }
+int lp_list_dir_all(const char *dir, LpDirEnt **out) { return list_dir(dir, out, 1); }
 
 int lp_roots(LpDirEnt **out)
 {

@@ -57,7 +57,7 @@
 typedef struct GameSet {
     int gl, widescreen, scale;
     int movies_disc;            /* Episode I: play the movies from the disc, no copy in mods/Original */
-    char lang[16];              /* language pack code (de); "" = the game as on the disc */
+    char lang[LP_LANG_CODE_SIZE];   /* language pack code (de); "" = the game as on the disc */
     char disc[2][LP_PATH];
 } GameSet;
 
@@ -136,8 +136,10 @@ static void setting(const char *k, const char *v)
             g->scale = atoi(v);
         else if (!strcmp(k, "movies"))
             g->movies_disc = !strcmp(v, "disc");
-        else if (!strcmp(k, "lang"))
-            snprintf(g->lang, sizeof(g->lang), "%s", v);
+        else if (!strcmp(k, "lang")) {
+            if (langpack_valid_code(v))
+                strcpy(g->lang, v);
+        }
         else if (!strcmp(k, "disc1"))
             snprintf(g->disc[0], LP_PATH, "%s", v);
         else if (!strcmp(k, "disc2"))
@@ -1414,11 +1416,21 @@ static int prepare_lang(char *err, size_t errsize)
     lang_out[0] = 0;
     if (!p)
         return 0;
+    if (!langpack_valid_code(p->lang)) {
+        snprintf(err, errsize, "The language pack has an invalid code.");
+        return -1;
+    }
     disc_expect_file = GI.boot[0];
     disc_expect_name = GI.name[0];
     if (disc_open(&d, G.disc[0], err, errsize) != 0)
         return -1;
-    snprintf(lang_out, sizeof(lang_out), "%s%cgame%clang%c%s-%s", data_dir, LP_SEP, LP_SEP, LP_SEP, GI.id, p->lang);
+    if ((size_t)snprintf(lang_out, sizeof(lang_out), "%s%cgame%clang%c%s-%s",
+                         data_dir, LP_SEP, LP_SEP, LP_SEP, GI.id, p->lang) >= sizeof(lang_out)) {
+        snprintf(err, errsize, "The language pack output path is too long.");
+        disc_close(&d);
+        lang_out[0] = 0;
+        return -1;
+    }
     {
         char parent[LP_PATH];
 
