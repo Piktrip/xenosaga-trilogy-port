@@ -64,6 +64,7 @@ mkdir -p "$XENO_PC_MODS_DIR"
 export XENO_PC_DATA_DIR="$DATA" XENO_LAUNCHER_CONFIG_DIR="$CONF"
 export XENO_FFMPEG="$HERE/usr/libexec/xenosaga-pc/ffmpeg"
 export XENO_BSDTAR="$HERE/usr/libexec/xenosaga-pc/bsdtar"   # add-on packs (.zip/.7z), libarchive
+export XENO_CURL="$HERE/usr/libexec/xenosaga-pc/curl"       # update check and downloads (GitHub releases)
 
 # Bug reports: lines written to this file act in the running game, e.g.
 #   echo "record scene 150" >> ~/.local/share/xenosaga-pc/control
@@ -110,5 +111,13 @@ export XENO_LAUNCHER_BIN_DIR="$HERE/usr/bin"
 for p in "$XENO_PC_MODS_DIR/ep1/theatre.pak" "$XENO_PC_MODS_DIR/theatre.pak"; do
     [ -z "${XENO_PC_THEATRE_PAK:-}" ] && [ -f "$p" ] && export XENO_PC_THEATRE_PAK="$p"
 done
+rm -f "$DATA/.restart"
 "${LD32[@]}" "$HERE/usr/bin/xenosaga-launcher" $auto "$@" -- "${LD32[@]}" 2>&1 | tee "$DATA/last-run.log"
-exit "${PIPESTATUS[0]}"
+status="${PIPESTATUS[0]}"
+# The launcher switched to another version (Updates screen) and asked to
+# restart: start the AppImage file again, which now holds that version.
+if [ -n "$APPIMAGE" ] && [ -e "$DATA/.restart" ]; then
+    rm -f "$DATA/.restart"
+    exec "$APPIMAGE" "$@"
+fi
+exit "$status"

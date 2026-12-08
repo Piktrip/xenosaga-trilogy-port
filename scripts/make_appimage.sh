@@ -33,7 +33,7 @@ for g in ep1 ep2; do
         echo "games/$g was built by the old link glue (retail bytes in ps2_data.c)" >&2; exit 1
     fi
 done
-launcher/build.sh >/dev/null
+XL_ASSET="$NAME" launcher/build.sh >/dev/null
 rm -rf "${APPDIR:?}"
 mkdir -p "$APPDIR"/{lib32,lib64,usr/bin,usr/libexec/xenosaga-pc,usr/share/xenosaga-pc,usr/share/doc/xenosaga-pc} "$OUT"
 
@@ -63,12 +63,12 @@ copy_deps "$APPDIR/lib32" "$DRIVER" "${files[@]}"
 for l in "${SDL_EXTRA[@]}"; do [ -e "/usr/lib32/$l" ] && cp -Ln "/usr/lib32/$l" "$APPDIR/lib32/" 2>/dev/null || true; done
 cp -L /usr/lib32/ld-linux.so.2 "$APPDIR/lib32/ld-linux.so.2"
 
-# ---- ffmpeg / ffprobe (movie conversion) and bsdtar (libarchive: add-on
-# packs, .zip and .7z), 64-bit with their own glibc and loader ----
-cp /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/bsdtar "$APPDIR/lib64/"
-copy_deps "$APPDIR/lib64" '^(libGL|libGLX|libEGL|libvulkan|libnvidia|libcuda|libOpenCL)' /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/bsdtar
+# ---- ffmpeg / ffprobe (movie conversion), bsdtar (libarchive: add-on
+# packs, .zip and .7z) and curl (update check and downloads), 64-bit with their own glibc and loader ----
+cp /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/bsdtar /usr/bin/curl "$APPDIR/lib64/"
+copy_deps "$APPDIR/lib64" '^(libGL|libGLX|libEGL|libvulkan|libnvidia|libcuda|libOpenCL)' /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/bsdtar /usr/bin/curl
 cp -L /usr/lib64/ld-linux-x86-64.so.2 "$APPDIR/lib64/ld-linux-x86-64.so.2"
-for t in ffmpeg ffprobe bsdtar; do
+for t in ffmpeg ffprobe bsdtar curl; do
     cat > "$APPDIR/usr/libexec/xenosaga-pc/$t" <<EOS
 #!/bin/sh
 d="\$(dirname "\$(readlink -f "\$0")")/../../../lib64"
@@ -86,6 +86,7 @@ cp games/ep1/pc/data/theatre_names.txt "$APPDIR/usr/share/xenosaga-pc/"
 [ -n "$PERSONAL" ] && cp games/ep1/pc/data/theatre.pak "$APPDIR/usr/share/xenosaga-pc/"
 cp /usr/share/licenses/noto-fonts/LICENSE "$APPDIR/usr/share/doc/xenosaga-pc/NotoSans-LICENSE.txt" 2>/dev/null || true
 cp /usr/share/licenses/libarchive/BSD-2-Clause.txt "$APPDIR/usr/share/doc/xenosaga-pc/libarchive-LICENSE.txt" 2>/dev/null || true
+cp /usr/share/licenses/curl/COPYING "$APPDIR/usr/share/doc/xenosaga-pc/curl-LICENSE.txt" 2>/dev/null || true
 cp THIRD-PARTY.md "$APPDIR/usr/share/doc/xenosaga-pc/"
 # every bundled binary with the distribution package it came from, its version
 # and licence; the licence texts those packages use

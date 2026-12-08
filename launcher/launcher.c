@@ -39,7 +39,15 @@
 #include "launcher.h"
 #include "addons.h"
 #include "mcimport.h"
+#include "update.h"
 #include "font_atlas.h"
+
+#ifndef XL_VERSION
+#define XL_VERSION "0.0.0-dev"
+#endif
+#ifndef XL_ASSET
+#define XL_ASSET "Xenosaga-Trilogy-dev-x86_64.AppImage"
+#endif
 
 #define VW 1280
 #define VH 720
@@ -55,6 +63,8 @@ typedef struct GameSet {
 typedef struct Settings {
     int game;                   /* 0 = Episode I, 1 = Episode II (2 = III, not yet) */
     int fullscreen;
+    int up_check;               /* look for a new version when the launcher opens */
+    int up_tests;               /* list the Steam Deck test versions too */
     GameSet g[3];
 } Settings;
 
@@ -100,6 +110,14 @@ static void setting(const char *k, const char *v)
     }
     if (!strcmp(k, "fullscreen")) {
         set.fullscreen = atoi(v) != 0;
+        return;
+    }
+    if (!strcmp(k, "updates.check")) {
+        set.up_check = atoi(v) != 0;
+        return;
+    }
+    if (!strcmp(k, "updates.tests")) {
+        set.up_tests = atoi(v) != 0;
         return;
     }
     for (int i = 0; i < 3; i++) {
@@ -157,6 +175,7 @@ static void load_settings(void)
 
     memset(&set, 0, sizeof(set));
     set.fullscreen = 1;
+    set.up_check = 1;
     for (int i = 0; i < 3; i++) {
         set.g[i].gl = 1;
         set.g[i].widescreen = 1;
@@ -242,7 +261,8 @@ static void save_settings(void)
     snprintf(tmp, sizeof(tmp), "%s.new", conf_file);
     if (!(f = fopen(tmp, "w")))
         return;
-    fprintf(f, "game=%s\nfullscreen=%d\n", games[set.game].id, set.fullscreen);
+    fprintf(f, "game=%s\nfullscreen=%d\nupdates.check=%d\nupdates.tests=%d\n", games[set.game].id, set.fullscreen,
+            set.up_check, set.up_tests);
     for (int i = 0; i < 3; i++) {
         const GameSet *g = &set.g[i];
 
@@ -358,12 +378,14 @@ static float text(float x, float y, float size, int bold, Col c, int align, cons
 }
 
 /* Word-wrapped text in a column of width w; returns the height used. */
+static float wrap_max_y = 1e9f;    /* text_wrap stops above this line (long release notes) */
+
 static float text_wrap(float x, float y, float w, float size, Col c, const char *s)
 {
     char line[512];
     float y0 = y, lh = size * 1.35f;
 
-    while (*s) {
+    while (*s && y + lh <= wrap_max_y) {
         int n = 0, last_space = -1;
 
         while (s[n] && s[n] != '\n' && n < (int)sizeof(line) - 1) {
@@ -1271,7 +1293,7 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_MOVIES, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
+enum { R_UPDATE, R_GAME, R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_MOVIES, R_ADDONS, R_SAVES, R_DISC1, R_DISC2, R_LAUNCH, R_QUIT, R_COUNT };
 #define ROW_STEP 41
 
 static const char *scale_tag(int k)
@@ -1401,6 +1423,23 @@ static const char *row_help(int r)
                               : "Waiting for the first-time setup to finish.";
     case R_QUIT:
         return "Close the launcher.";
+    case R_UPDATE: {
+        const UpRelease *nw = up_newer(set.up_tests);
+        int st = up_check_state();
+
+        if (nw)
+            snprintf(h, sizeof(h), "Version %s is out (this is %s). Press to see what is new and update. Your "
+                     "settings, saves and add-ons stay as they are.", nw->version, up_version());
+        else if (st == UP_BUSY)
+            snprintf(h, sizeof(h), "Checking GitHub for a newer version\xe2\x80\xa6");
+        else if (st == UP_DONE)
+            snprintf(h, sizeof(h), "This is the newest version (%s). Press to switch to another version.", up_version());
+        else if (st == UP_FAILED)
+            snprintf(h, sizeof(h), "Could not check for a new version: %s Press to try again.", up_check_error());
+        else
+            snprintf(h, sizeof(h), "Version %s. Press to check for a new version or switch to another one.", up_version());
+        return h;
+    }
     }
     return "";
 }
@@ -1436,6 +1475,29 @@ static void value_row(int r, int sel, float y, const char *label, const char *va
     hit(64, y - 5, 800, 38, r);
 }
 
+/* Top right: this version, or the new one when there is one. */
+static void update_pill(int sel)
+{
+    const UpRelease *nw = up_newer(set.up_tests);
+    float w = 340, h = 56, x = VW - 64 - w, y = 44;
+    int focus = sel == R_UPDATE;
+    char v[120];
+    Col bg = focus ? C_ACCENT : nw ? (Col){ 30, 80, 60, 255 } : (Col){ 30, 38, 60, 255 };
+    Col fg = focus ? (Col){ 10, 20, 40, 255 } : nw ? C_GOOD : C_DIM;
+
+    fill(x, y, w, h, bg);
+    if (nw && !focus)
+        fill(x, y, 5, h, C_GOOD);
+    if (nw)
+        snprintf(v, sizeof(v), "New version %s", nw->version);
+    else
+        snprintf(v, sizeof(v), "Version %s", up_version());
+    text(x + w / 2, y + 4, 23, focus || nw, fg, CENTER, v);
+    text(x + w / 2, y + 31, 17, 0, focus ? fg : C_FAINT, CENTER,
+         nw ? "Press to update" : up_check_state() == UP_BUSY ? "Checking for updates\xe2\x80\xa6" : "Updates and versions");
+    hit(x, y, w, h, R_UPDATE);
+}
+
 /* The game picker: one card per episode; Episode III says "Coming soon". */
 static void game_cards(int sel, float y)
 {
@@ -1460,6 +1522,7 @@ static void game_cards(int sel, float y)
 }
 
 static void addons_screen(void);
+static int updates_screen(void);
 static void saves_screen(void);
 static void controls_screen(void);
 static int ct_custom(int game);
@@ -1497,7 +1560,7 @@ static int row_visible(int r)
     return 1;
 }
 
-/* Returns 1 to launch, 0 to quit. */
+/* Returns 1 to launch, 0 to quit, 2 to restart (another version was switched to). */
 static int options(void)
 {
     int sel = R_LAUNCH, act;
@@ -1522,6 +1585,7 @@ static int options(void)
         background();
         nhits = 0;
         header("PC port  \xc2\xb7  settings");
+        update_pill(sel);
         game_cards(sel, 140);
         value_row(R_RENDERER, sel, y, "Renderer", G.gl ? "OpenGL (graphics card)" : "Software (processor)", 1);
         y += ROW_STEP;
@@ -1636,7 +1700,7 @@ static int options(void)
             break;
         case A_DOWN:
             do
-                sel = sel >= R_LAUNCH ? R_GAME : sel + 1;
+                sel = sel >= R_LAUNCH ? R_UPDATE : sel + 1;
             while (!row_visible(sel));
             break;
         case A_BACK:
@@ -1683,6 +1747,10 @@ static int options(void)
             case R_ADDONS:
                 if (act == A_OK)
                     addons_screen();
+                break;
+            case R_UPDATE:
+                if (act == A_OK && updates_screen())
+                    return 2;
                 break;
             case R_SAVES:
                 if (act == A_OK)
@@ -2742,6 +2810,358 @@ static void addons_screen(void)
     }
 }
 
+/* ---- updates and versions (update.c) ---- */
+
+/* "0.1.7-4c5ef0a" out of Xenosaga-Trilogy-0.1.7-4c5ef0a-x86_64.AppImage */
+static void asset_label(const char *asset, char *out, size_t n)
+{
+    const char *p = asset, *pre = "Xenosaga-Trilogy-", *suf = "-x86_64.AppImage";
+    size_t len;
+
+    if (!strncmp(p, pre, strlen(pre)))
+        p += strlen(pre);
+    len = strlen(p);
+    if (len > strlen(suf) && !strcmp(p + len - strlen(suf), suf))
+        len -= strlen(suf);
+    snprintf(out, n, "%.*s", (int)len, p);
+}
+
+/* Downloads with a progress screen; B cancels. 1 = downloaded and checked. */
+static int download_screen(const UpRelease *r)
+{
+    UpDownload d;
+    int asked_cancel = 0;
+
+    if (up_download_start(r) != 0) {
+        up_download_status(&d);
+        message_screen("Download", d.msg[0] ? d.msg : "A download is already running.", C_WARN);
+        up_download_forget();
+        return 0;
+    }
+    for (;;) {
+        char line[200], a[32], b[32];
+        float f;
+        int act;
+
+        up_download_status(&d);
+        if (d.state != UP_BUSY)
+            break;
+        background();
+        nhits = 0;
+        header("Updates");
+        snprintf(line, sizeof(line), "Downloading version %s%s", r->version,
+                 r->prerelease ? "  (Steam Deck test)" : "");
+        text(72, 170, 28, 1, C_TEXT, LEFT, line);
+        f = d.total ? (float)((double)d.done / (double)d.total) : 0;
+        fill(72, 230, 800, 18, (Col){ 30, 38, 60, 255 });
+        fill(72, 230, 800 * (f > 1 ? 1 : f), 18, C_ACCENT);
+        fmt_size(a, sizeof(a), (uint64_t)d.done);
+        fmt_size(b, sizeof(b), (uint64_t)d.total);
+        snprintf(line, sizeof(line), "%s of %s  \xc2\xb7  %d%%", a, b, (int)(f * 100));
+        text(72, 262, 21, 0, C_DIM, LEFT, d.msg[0] ? d.msg : line);
+        text_wrap(72, 310, 800, 19, C_FAINT, asked_cancel ? "Cancelling\xe2\x80\xa6"
+                  : "The file goes into a separate folder and is checked against GitHub's checksum before it can be "
+                    "used. The version you have now stays as it is until you choose to switch.");
+        footer(NULL, "Cancel", NULL);
+        present();
+        act = poll_action(200);
+        mouse_row = -1;
+        if ((act == A_BACK || act == A_QUIT) && !asked_cancel) {
+            asked_cancel = 1;
+            up_download_cancel();
+        }
+    }
+    up_download_forget();
+    if (d.state == UP_DONE)
+        return 1;
+    message_screen("Download", d.msg, asked_cancel ? C_DIM : C_WARN);
+    return 0;
+}
+
+/* Asks, switches to a kept version and offers to restart. 1 = restart now. */
+static int switch_version(const char *asset, const char *version)
+{
+    char q[600], msg[300], cur[160];
+
+    asset_label(up_active(), cur, sizeof(cur));
+    snprintf(q, sizeof(q), "Use version %s from now on?\n\nThe version in use now (%s) is kept on this computer, so you "
+             "can switch back here at any time. Your settings, saves and add-ons stay as they are.", version, cur);
+    if (!ask_yes_no("Switch version", q, "Switch"))
+        return 0;
+    background();
+    nhits = 0;
+    header("Updates");
+    text(72, 170, 28, 1, C_TEXT, LEFT, "Switching\xe2\x80\xa6");
+    present();
+    if (up_activate(asset, msg, sizeof(msg)) != 0) {
+        message_screen("Switch version", msg, C_WARN);
+        return 0;
+    }
+    snprintf(q, sizeof(q), "Version %s is ready. Restart the launcher now to use it?\n\n(Otherwise it starts the next "
+             "time you open the launcher.)", version);
+    return ask_yes_no("Switch version", q, "Restart now");
+}
+
+enum { UR_MAIN, UR_AUTO, UR_TESTS, UR_REL, UR_LOCAL, UR_BACK };
+
+/* Returns 1 when the launcher should restart into the version switched to. */
+static int updates_screen(void)
+{
+    int sel = 0, top = 0;
+    char locals[24][160];
+
+    if (up_check_state() != UP_BUSY && up_check_state() != UP_DONE)
+        up_check_start();
+    for (;;) {
+        const UpRelease *r, *nw = up_newer(set.up_tests);
+        int n = up_releases(&r), nl, rows = 0, act, st = up_check_state(), kind[UP_MAX + 32], idx[UP_MAX + 32];
+        const int visible = 9;
+        char line[300], v[160];
+
+        /* rows: update / check, the two options, the releases, the other kept versions, Back */
+        kind[rows] = UR_MAIN, idx[rows++] = 0;
+        kind[rows] = UR_AUTO, idx[rows++] = 0;
+        kind[rows] = UR_TESTS, idx[rows++] = 0;
+        for (int i = 0; i < n; i++)
+            if (set.up_tests || !r[i].prerelease || !strcmp(r[i].asset, up_active()))
+                kind[rows] = UR_REL, idx[rows++] = i;
+        nl = up_local_list(locals, 24);
+        {
+            int in_list = 0;
+
+            for (int i = 0; i < n; i++)
+                in_list |= !strcmp(r[i].asset, XL_ASSET);
+            if (!in_list && up_appimage()[0] && nl < 24) {      /* this build, when it is no release */
+                int dup = 0;
+
+                for (int k = 0; k < nl; k++)
+                    dup |= !strcmp(locals[k], XL_ASSET);
+                if (!dup)
+                    snprintf(locals[nl++], 160, "%s", XL_ASSET);
+            }
+        }
+        for (int k = 0; k < nl; k++) {
+            int shown = 0;
+
+            for (int i = 0; i < rows; i++)
+                shown |= kind[i] == UR_REL && !strcmp(r[idx[i]].asset, locals[k]);
+            if (!shown)
+                kind[rows] = UR_LOCAL, idx[rows++] = k;
+        }
+        kind[rows] = UR_BACK, idx[rows++] = 0;
+        if (sel >= rows)
+            sel = rows - 1;
+        if (sel < top)
+            top = sel;
+        if (sel >= top + visible)
+            top = sel - visible + 1;
+
+        background();
+        nhits = 0;
+        snprintf(line, sizeof(line), "Updates  \xc2\xb7  this version: %s", up_version());
+        header(line);
+        for (int i = top; i < rows && i < top + visible; i++) {
+            float y = 160 + (i - top) * 48;
+            const char *right = NULL;
+            Col lc = C_TEXT, rc = C_FAINT;
+
+            switch (kind[i]) {
+            case UR_MAIN:
+                if (nw)
+                    snprintf(line, sizeof(line), "Update to version %s", nw->version), lc = C_GOOD;
+                else if (st == UP_BUSY)
+                    snprintf(line, sizeof(line), "Checking for updates\xe2\x80\xa6"), lc = C_DIM;
+                else if (st == UP_DONE)
+                    snprintf(line, sizeof(line), "Up to date  \xc2\xb7  check again"), lc = C_DIM;
+                else
+                    snprintf(line, sizeof(line), "Check for updates"), lc = C_ACCENT;
+                break;
+            case UR_AUTO:
+                snprintf(line, sizeof(line), "Check when the launcher opens");
+                right = set.up_check ? "On" : "Off", rc = C_TEXT;
+                break;
+            case UR_TESTS:
+                snprintf(line, sizeof(line), "Show Steam Deck test versions");
+                right = set.up_tests ? "On" : "Off", rc = C_TEXT;
+                break;
+            case UR_REL: {
+                const UpRelease *e = &r[idx[i]];
+
+                snprintf(line, sizeof(line), "%s  \xc2\xb7  %s%s", e->version, e->date, e->prerelease ? "  \xc2\xb7  test" : "");
+                if (e->prerelease)
+                    lc = C_WARN;
+                if (!strcmp(e->asset, up_active()))
+                    right = strcmp(e->asset, XL_ASSET) ? "In use after restart" : "In use", rc = C_GOOD;
+                else if (up_have(e->asset))
+                    right = "Downloaded", rc = C_ACCENT;
+                else
+                    fmt_size(v, sizeof(v), (uint64_t)e->size), right = v;
+                break;
+            }
+            case UR_LOCAL:
+                asset_label(locals[idx[i]], v, sizeof(v));
+                snprintf(line, sizeof(line), "%s  \xc2\xb7  kept on this computer", v);
+                lc = C_DIM;
+                if (!strcmp(locals[idx[i]], up_active()))
+                    right = strcmp(locals[idx[i]], XL_ASSET) ? "In use after restart" : "In use", rc = C_GOOD;
+                break;
+            case UR_BACK:
+                snprintf(line, sizeof(line), "Back");
+                break;
+            }
+            if (i == sel) {
+                fill(64, y - 4, 820, 44, (Col){ 40, 70, 120, 200 });
+                fill(64, y - 4, 5, 44, C_ACCENT);
+            }
+            text(84, y + 4, 23, i == sel, lc, LEFT, line);
+            if (right) {
+                int arrows = kind[i] == UR_AUTO || kind[i] == UR_TESTS;
+
+                text(arrows ? 840 : 864, y + 5, 21, 0, rc, RIGHT, right);
+                if (arrows) {
+                    tri(840 - text_w(right, 21, 0) - 22, y + 18, 13, 0, i == sel ? C_ACCENT : C_FAINT);
+                    tri(860, y + 18, 13, 1, i == sel ? C_ACCENT : C_FAINT);
+                }
+            }
+            hit(64, y - 4, 820, 44, i);
+        }
+        if (top > 0)
+            text(474, 134, 18, 0, C_FAINT, CENTER, "\xe2\x80\xa6");
+        if (top + visible < rows)
+            text(474, 160 + visible * 48 - 6, 18, 0, C_FAINT, CENTER, "\xe2\x80\xa6");
+
+        /* right column: what the focused row does */
+        {
+            float hy = 160;
+
+            wrap_max_y = VH - 80;
+            switch (kind[sel]) {
+            case UR_MAIN:
+                if (nw) {
+                    snprintf(line, sizeof(line), "Version %s  \xc2\xb7  %s", nw->version, nw->date);
+                    text(920, hy, 22, 1, C_TEXT, LEFT, line);
+                    hy += 36;
+                    text_wrap(920, hy, 300, 17, C_DIM, nw->notes);
+                } else {
+                    hy += text_wrap(920, hy, 300, 20, C_TEXT, st == UP_FAILED ? up_check_error()
+                                    : st == UP_BUSY ? "Asking GitHub for the list of versions\xe2\x80\xa6"
+                                    : st == UP_DONE ? "You have the newest version." : "");
+                    text_wrap(920, hy + 16, 300, 18, C_FAINT, "Only the list of versions is fetched from GitHub; "
+                              "nothing about you or this computer is sent.");
+                }
+                break;
+            case UR_AUTO:
+                text_wrap(920, hy, 300, 20, C_TEXT, "Looks for a new version on GitHub each time the launcher opens, "
+                          "and shows it at the top of the settings. Without a connection it stays quiet. Only the "
+                          "list of versions is fetched; nothing about you or this computer is sent.");
+                break;
+            case UR_TESTS:
+                text_wrap(920, hy, 300, 20, C_TEXT, "Also list the test versions made to track down Steam Deck "
+                          "problems. They can be less finished; you can always switch back to a normal version here.");
+                break;
+            case UR_REL: {
+                const UpRelease *e = &r[idx[sel]];
+
+                snprintf(line, sizeof(line), "Version %s%s", e->version, e->prerelease ? "  (test)" : "");
+                text(920, hy, 22, 1, e->prerelease ? C_WARN : C_TEXT, LEFT, line);
+                hy += 32;
+                text(920, hy, 18, 0, C_FAINT, LEFT, e->date);
+                hy += 32;
+                text_wrap(920, hy, 300, 17, C_DIM, e->notes);
+                break;
+            }
+            case UR_LOCAL:
+                text_wrap(920, hy, 300, 20, C_TEXT, "A copy kept on this computer: a version used here before, or a "
+                          "test build. Press to use it again.");
+                break;
+            case UR_BACK:
+                text_wrap(920, hy, 300, 20, C_TEXT, "Back to the settings.");
+                break;
+            }
+            wrap_max_y = 1e9f;
+        }
+        {
+            const char *ok = "Choose";
+
+            if (kind[sel] == UR_MAIN)
+                ok = nw ? "Update" : "Check";
+            else if (kind[sel] == UR_AUTO || kind[sel] == UR_TESTS)
+                ok = "Change";
+            else if (kind[sel] == UR_REL)
+                ok = !strcmp(r[idx[sel]].asset, up_active()) ? NULL : up_have(r[idx[sel]].asset) ? "Use this version" : "Download";
+            else if (kind[sel] == UR_LOCAL)
+                ok = !strcmp(locals[idx[sel]], up_active()) ? NULL : "Use this version";
+            else if (kind[sel] == UR_BACK)
+                ok = "Back";
+            footer(ok, "Back", NULL);
+        }
+        present();
+
+        act = poll_action(st == UP_BUSY ? 200 : 1000);
+        if (mouse_row >= 0)
+            sel = mouse_row;
+        mouse_row = -1;
+        switch (act) {
+        case A_UP: sel = sel ? sel - 1 : rows - 1; break;
+        case A_DOWN: sel = (sel + 1) % rows; break;
+        case A_BACK: case A_QUIT: return 0;
+        case A_LEFT: case A_RIGHT: case A_OK:
+            if (kind[sel] == UR_AUTO) {
+                set.up_check = !set.up_check;
+                save_settings();
+            } else if (kind[sel] == UR_TESTS) {
+                set.up_tests = !set.up_tests;
+                save_settings();
+            } else if (act != A_OK) {
+                break;
+            } else if (kind[sel] == UR_BACK) {
+                return 0;
+            } else if (kind[sel] == UR_MAIN && !nw) {
+                if (st != UP_BUSY)
+                    up_check_start();
+            } else if (kind[sel] == UR_MAIN || kind[sel] == UR_REL) {
+                const UpRelease *e = kind[sel] == UR_MAIN ? nw : &r[idx[sel]];
+                UpRelease copy = *e;            /* the list may be refreshed meanwhile */
+                char q[400], sz[32];
+
+                if (!strcmp(copy.asset, up_active())) {
+                    message_screen("Updates", "That version is already the one in use.", C_DIM);
+                    break;
+                }
+                if (!up_appimage()[0]) {
+                    message_screen("Updates", "Versions can only be switched when the launcher was started from the "
+                                   "AppImage.", C_WARN);
+                    break;
+                }
+                if (!up_have(copy.asset)) {
+                    fmt_size(sz, sizeof(sz), (uint64_t)copy.size);
+                    snprintf(q, sizeof(q), "Download version %s (%s)?%s", copy.version, sz,
+                             copy.prerelease ? "\n\nThis is a Steam Deck test version." : "");
+                    if (!ask_yes_no("Download", q, "Download") || !download_screen(&copy))
+                        break;
+                }
+                if (switch_version(copy.asset, copy.version))
+                    return 1;
+            } else if (kind[sel] == UR_LOCAL) {
+                char asset[160];
+
+                snprintf(asset, sizeof(asset), "%s", locals[idx[sel]]);
+                if (!strcmp(asset, up_active()))
+                    break;
+                if (!up_appimage()[0]) {
+                    message_screen("Updates", "Versions can only be switched when the launcher was started from the "
+                                   "AppImage.", C_WARN);
+                    break;
+                }
+                asset_label(asset, v, sizeof(v));
+                if (switch_version(asset, v))
+                    return 1;
+            }
+            break;
+        }
+    }
+}
+
 /* ---- importing saves from PCSX2 (mcimport.c) ---- */
 
 static void mc_dirs(char *card, size_t n, char *tmp, size_t tn)
@@ -3137,6 +3557,7 @@ int main(int argc, char **argv)
 
         snprintf(bsdtar_cmd, sizeof(bsdtar_cmd), "%s", b && *b ? b : "bsdtar");
     }
+    up_init(data_dir, getenv("XENO_CURL"), getenv("APPIMAGE"), XL_VERSION, XL_ASSET);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--")) {
             for (int k = i + 1; k < argc && ng_prefix < 64; k++)
@@ -3252,6 +3673,8 @@ int main(int argc, char **argv)
     if (set.game == 0 && !disc_err[0][0] && prepare(err, sizeof(err)) != 0)
         snprintf(disc_err[0], sizeof(disc_err[0]), "%s", err);
     save_settings();
+    if (set.up_check)
+        up_check_start();       /* in the background; quiet when offline */
     if (addon_arg)
         install_addon(addon_arg);
     go = options();
@@ -3260,6 +3683,16 @@ int main(int argc, char **argv)
     conv = NULL;
     close_window_safely();
     SDL_Quit();
+    if (go == 2) {
+        /* AppRun starts the AppImage again when it finds this file */
+        char flag[LP_PATH + 16];
+        FILE *f;
+
+        snprintf(flag, sizeof(flag), "%s%c.restart", data_dir, LP_SEP);
+        if ((f = fopen(flag, "w")) != NULL)
+            fclose(f);
+        return 75;
+    }
     if (!go)
         return 0;
     return start_game();

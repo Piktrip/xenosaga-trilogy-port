@@ -12,7 +12,7 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-CHARS = [chr(c) for c in range(32, 127)] + ["×", "←", "→", "…", "·", "✓"]
+CHARS = [chr(c) for c in range(32, 127)] + ["×", "←", "→", "…", "·", "✓", "•", "—", "–", "’", "“", "”", "é", "è"]
 
 
 def bake(path, size):

@@ -180,6 +180,32 @@ before writing anything.
 `mods/` sits next to the AppImage; each game has its own folder
 (`mods/ep1`, `mods/ep2`).
 
+### Updates
+
+At the top right of the launcher's settings is the version you are using. When
+a newer one is out on GitHub it turns green ("New version 0.1.8"); press it
+for the **Updates** screen:
+
+- **Update to version …** downloads the new AppImage, checks it against the
+  size and SHA-256 that GitHub lists for it, and then swaps it in for the
+  AppImage you started (same file name and place, so menu entries and Steam
+  shortcuts keep working). It offers to restart the launcher right away.
+- Every **release** is listed with its notes. Press one to download it and
+  switch to it, newer or older. The version you switch away from is kept, so
+  you can switch back at any time (the four most recently used versions are
+  kept in `~/.local/share/xenosaga-pc/versions/`).
+- **Check when the launcher opens** (on by default) looks for a new version in
+  the background each time; without a connection it stays quiet.
+- **Show Steam Deck test versions** also lists the test builds made for Steam
+  Deck problems (pre-releases).
+
+Only the public release list is fetched from GitHub, with a generic
+User-Agent; nothing about you or your computer is sent. Settings, saves,
+mods and add-ons live outside the AppImage, so switching versions never
+touches them. Versions before 0.1.8 have no Updates screen: switching back
+to one of those works, but to come back you start the newer AppImage from
+`versions/` yourself (or download it again).
+
 ### Saves and settings
 
 | | Location |

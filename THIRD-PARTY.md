@@ -8,6 +8,7 @@
 | glibc, X11/Wayland/PulseAudio client libraries | runtime (32-bit and 64-bit) | LGPL-2.1+, MIT and others |
 | FFmpeg (ffmpeg, ffprobe) | Episode I first-run movie conversion, movie playback | GPL-3.0 (built with `--enable-gpl --enable-version3`, x264) |
 | libarchive (`bsdtar`) | reading and unpacking add-on packs (.zip, .7z) | BSD-2-Clause |
+| curl (with OpenSSL, nghttp2 and the other libraries it uses) | checking GitHub for new versions and downloading them (launcher Updates screen) | curl licence (MIT-style); OpenSSL: Apache-2.0 |
 | Noto Sans | the launcher's font | SIL Open Font License 1.1 |
 
 Every bundled library with its exact distribution package, version and licence

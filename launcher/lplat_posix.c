@@ -125,6 +125,7 @@ struct LpProc {
     int in, out;
     char buf[4096];
     int len;
+    int exited, status;     /* lp_proc_running saw it end */
 };
 
 LpProc *lp_spawn(const char *const argv[], int pipe_in, int pipe_out, const char *err_log)
@@ -245,13 +246,27 @@ int lp_proc_wait(LpProc *p)
     lp_proc_close_in(p);
     if (p->out >= 0)
         close(p->out);
-    while (waitpid(p->pid, &status, 0) < 0 && errno == EINTR)
-        ;
+    if (p->exited)
+        status = p->status;
+    else
+        while (waitpid(p->pid, &status, 0) < 0 && errno == EINTR)
+            ;
     free(p);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
 }
 
-void lp_proc_kill(LpProc *p) { kill(p->pid, SIGKILL); }
+void lp_proc_kill(LpProc *p)
+{
+    if (!p->exited)
+        kill(p->pid, SIGKILL);
+}
+
+int lp_proc_running(LpProc *p)
+{
+    if (!p->exited && waitpid(p->pid, &p->status, WNOHANG) == p->pid)
+        p->exited = 1;
+    return !p->exited;
+}
 
 int lp_exec(const char *const argv[])
 {

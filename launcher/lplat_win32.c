@@ -353,6 +353,8 @@ int lp_proc_readline(LpProc *p, char *buf, size_t size)
     }
 }
 
+int lp_proc_running(LpProc *p) { return WaitForSingleObject(p->proc, 0) == WAIT_TIMEOUT; }
+
 int lp_proc_wait(LpProc *p)
 {
     DWORD code = 128;

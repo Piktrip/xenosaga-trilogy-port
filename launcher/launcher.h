@@ -45,6 +45,7 @@ void lp_proc_close_in(LpProc *p);
 int lp_proc_readline(LpProc *p, char *buf, size_t size);    /* 0 at the end */
 int lp_proc_wait(LpProc *p);                                /* exit code; frees p */
 void lp_proc_kill(LpProc *p);
+int lp_proc_running(LpProc *p);                             /* 0 once it has ended (lp_proc_wait still needed) */
 /* Runs the program in argv in place of the launcher (Windows: starts it and
  * waits); returns only on failure. */
 int lp_exec(const char *const argv[]);
