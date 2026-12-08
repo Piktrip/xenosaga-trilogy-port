@@ -52,7 +52,12 @@ const UpRelease *up_newer(int with_tests);
  * the ones used before. */
 int up_have(const char *asset);
 int up_local_list(char names[][160], int max);  /* newest file first */
-const char *up_active(void);        /* in use after the next start (this build or the one switched to) */
+const char *up_active(void);
+void up_set_keep(const char *asset);  /* never pruned either (the version played behind this launcher) */
+const char *up_path(const char *asset);   /* its file in <data>/versions (static buffer) */
+int up_runnable(const char *asset);   /* kept, and an AppImage */
+/* "0.1.5-decktest6" out of Xenosaga-Trilogy-0.1.5-decktest6-1a848cf-x86_64.AppImage */
+void up_asset_version(const char *asset, char *out, size_t n);        /* in use after the next start (this build or the one switched to) */
 
 /* Downloading one release. */
 typedef struct UpDownload {

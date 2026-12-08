@@ -29,7 +29,7 @@
 #define KEEP 4                                      /* kept versions besides the one in use */
 
 static char vdir[LP_PATH], data[LP_PATH], curl_cmd[LP_PATH], appimage[LP_PATH], my_version[48], my_asset[160];
-static char active[160];
+static char active[160], keep_also[160];
 static char cacert[LP_PATH];
 
 /* ---- SHA-256 ---- */
@@ -289,7 +289,7 @@ static void prune(void)
     for (int i = 0; i < n; i++) {
         char p[LP_PATH + 200];
 
-        if (!strcmp(names[i], active) || !strcmp(names[i], my_asset) || kept++ < KEEP)
+        if (!strcmp(names[i], active) || !strcmp(names[i], my_asset) || !strcmp(names[i], keep_also) || kept++ < KEEP)
             continue;
         vpath(p, sizeof(p), names[i], NULL);
         lp_remove(p);
@@ -939,6 +939,37 @@ void up_download_forget(void)
 /* ---- switching ---- */
 
 const char *up_active(void) { return active; }
+
+void up_set_keep(const char *asset) { snprintf(keep_also, sizeof(keep_also), "%s", asset ? asset : ""); }
+
+const char *up_path(const char *asset)
+{
+    static char p[LP_PATH + 200];
+
+    vpath(p, sizeof(p), asset, NULL);
+    return p;
+}
+
+int up_runnable(const char *asset)
+{
+    return asset[0] && !strchr(asset, LP_SEP) && is_appimage(up_path(asset));
+}
+
+void up_asset_version(const char *asset, char *out, size_t n)
+{
+    const char *p = asset, *pre = "Xenosaga-Trilogy-", *suf = "-x86_64.AppImage", *dash;
+    size_t len;
+
+    if (!strncmp(p, pre, strlen(pre)))
+        p += strlen(pre);
+    len = strlen(p);
+    if (len > strlen(suf) && !strcmp(p + len - strlen(suf), suf))
+        len -= strlen(suf);
+    snprintf(out, n, "%.*s", (int)len, p);
+    /* the commit at the end (7 or more hex digits) is not part of the version */
+    if ((dash = strrchr(out, '-')) != NULL && strlen(dash + 1) >= 7 && strspn(dash + 1, "0123456789abcdef") == strlen(dash + 1))
+        out[dash - out] = 0;
+}
 
 int up_activate(const char *asset, char *msg, size_t n)
 {

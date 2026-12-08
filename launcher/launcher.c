@@ -63,8 +63,10 @@ typedef struct GameSet {
 typedef struct Settings {
     int game;                   /* 0 = Episode I, 1 = Episode II (2 = III, not yet) */
     int fullscreen;
+    /* updates.ini (its own file: older versions rewrite trilogy.ini without these) */
     int up_check;               /* look for a new version when the launcher opens */
     int up_tests;               /* list the Steam Deck test versions too */
+    char up_play[160];          /* an older kept version whose game Launch starts ("" = this one) */
     GameSet g[3];
 } Settings;
 
@@ -112,14 +114,7 @@ static void setting(const char *k, const char *v)
         set.fullscreen = atoi(v) != 0;
         return;
     }
-    if (!strcmp(k, "updates.check")) {
-        set.up_check = atoi(v) != 0;
-        return;
-    }
-    if (!strcmp(k, "updates.tests")) {
-        set.up_tests = atoi(v) != 0;
-        return;
-    }
+
     for (int i = 0; i < 3; i++) {
         size_t n = strlen(games[i].id);
         GameSet *g = &set.g[i];
@@ -175,7 +170,6 @@ static void load_settings(void)
 
     memset(&set, 0, sizeof(set));
     set.fullscreen = 1;
-    set.up_check = 1;
     for (int i = 0; i < 3; i++) {
         set.g[i].gl = 1;
         set.g[i].widescreen = 1;
@@ -261,8 +255,7 @@ static void save_settings(void)
     snprintf(tmp, sizeof(tmp), "%s.new", conf_file);
     if (!(f = fopen(tmp, "w")))
         return;
-    fprintf(f, "game=%s\nfullscreen=%d\nupdates.check=%d\nupdates.tests=%d\n", games[set.game].id, set.fullscreen,
-            set.up_check, set.up_tests);
+    fprintf(f, "game=%s\nfullscreen=%d\n", games[set.game].id, set.fullscreen);
     for (int i = 0; i < 3; i++) {
         const GameSet *g = &set.g[i];
 
@@ -274,6 +267,56 @@ static void save_settings(void)
     }
     fclose(f);
     lp_replace(tmp, conf_file);
+}
+
+static int updates_off(void);
+
+static void up_settings_path(char *out, size_t n)
+{
+    snprintf(out, n, "%s%cupdates.ini", conf_dir, LP_SEP);
+}
+
+static void load_up_settings(void)
+{
+    char p[LP_PATH + 32], line[300];
+    FILE *f;
+
+    set.up_check = 1;
+    set.up_tests = 0;
+    set.up_play[0] = 0;
+    up_settings_path(p, sizeof(p));
+    if (!(f = fopen(p, "r")))
+        return;
+    while (fgets(line, sizeof(line), f)) {
+        char *eq = strchr(line, '=');
+
+        if (!eq)
+            continue;
+        *eq = 0;
+        chomp(eq + 1);
+        if (!strcmp(line, "check"))
+            set.up_check = atoi(eq + 1) != 0;
+        else if (!strcmp(line, "tests"))
+            set.up_tests = atoi(eq + 1) != 0;
+        else if (!strcmp(line, "play") && !strchr(eq + 1, '/') && eq[1] != '.')
+            snprintf(set.up_play, sizeof(set.up_play), "%s", eq + 1);
+    }
+    fclose(f);
+}
+
+static void save_up_settings(void)
+{
+    char p[LP_PATH + 32], tmp[LP_PATH + 40];
+    FILE *f;
+
+    lp_mkdirs(conf_dir);
+    up_settings_path(p, sizeof(p));
+    snprintf(tmp, sizeof(tmp), "%s.new", p);
+    if (!(f = fopen(tmp, "w")))
+        return;
+    fprintf(f, "check=%d\ntests=%d\nplay=%s\n", set.up_check, set.up_tests, set.up_play);
+    fclose(f);
+    lp_replace(tmp, p);
 }
 
 /* ---- drawing ---- */
@@ -1419,6 +1462,13 @@ static const char *row_help(int r)
     case R_LAUNCH:
         if (disc_err[0][0])
             return GI.discs > 1 ? "Choose the disc 1 image first." : "Choose the disc image first.";
+        if (launch_ready() && set.up_play[0] && !updates_off()) {
+            char pv[64];
+
+            up_asset_version(set.up_play, pv, sizeof(pv));
+            snprintf(h, sizeof(h), "Start the game with these settings, in version %s (chosen in Updates).", pv);
+            return h;
+        }
         return launch_ready() ? "Start the game with these settings. They are remembered."
                               : "Waiting for the first-time setup to finish.";
     case R_QUIT:
@@ -1427,7 +1477,13 @@ static const char *row_help(int r)
         const UpRelease *nw = up_newer(set.up_tests);
         int st = up_check_state();
 
-        if (nw)
+        if (set.up_play[0] && !nw) {
+            char pv[64];
+
+            up_asset_version(set.up_play, pv, sizeof(pv));
+            snprintf(h, sizeof(h), "Launch starts the game of version %s, chosen in Updates (this launcher is %s). "
+                     "Press to switch versions.", pv, up_version());
+        } else if (nw)
             snprintf(h, sizeof(h), "Version %s is out (this is %s). Press to see what is new and update. Your "
                      "settings, saves and add-ons stay as they are.", nw->version, up_version());
         else if (st == UP_BUSY)
@@ -1488,10 +1544,16 @@ static void update_pill(int sel)
     fill(x, y, w, h, bg);
     if (nw && !focus)
         fill(x, y, 5, h, C_GOOD);
-    if (nw)
+    if (nw) {
         snprintf(v, sizeof(v), "New version %s", nw->version);
-    else
+    } else if (set.up_play[0]) {
+        char pv[64];
+
+        up_asset_version(set.up_play, pv, sizeof(pv));
+        snprintf(v, sizeof(v), "Playing version %s", pv);
+    } else {
         snprintf(v, sizeof(v), "Version %s", up_version());
+    }
     text(x + w / 2, y + 4, 23, focus || nw, fg, CENTER, v);
     text(x + w / 2, y + 31, 17, 0, focus ? fg : C_FAINT, CENTER,
          nw ? "Press to update" : up_check_state() == UP_BUSY ? "Checking for updates\xe2\x80\xa6" : "Updates and versions");
@@ -2890,15 +2952,59 @@ static int download_screen(const UpRelease *r)
     return 0;
 }
 
-/* Asks, switches to a kept version and offers to restart. 1 = restart now. */
+/* What a version's row says about it being used: NULL when it is not. */
+static const char *use_label(const char *asset)
+{
+    if (set.up_play[0])
+        return !strcmp(asset, set.up_play) ? "In use" : NULL;
+    if (!strcmp(asset, up_active()))
+        return strcmp(asset, XL_ASSET) ? "In use after restart" : "In use";
+    return NULL;
+}
+
+/*
+ * Asks and switches to a kept version. A newer one replaces the AppImage
+ * (it has this Updates screen too) and the launcher offers to restart. An
+ * older one (or another build of this version) is played behind this
+ * launcher instead: the AppImage stays as it is, so this screen stays
+ * reachable, and Launch starts that version's game. 1 = restart now.
+ */
 static int switch_version(const char *asset, const char *version)
 {
-    char q[600], msg[300], cur[160];
+    char q[700], msg[300], ver[64];
 
-    asset_label(up_active(), cur, sizeof(cur));
-    snprintf(q, sizeof(q), "Use version %s from now on?\n\nThe version in use now (%s) is kept on this computer, so you "
-             "can switch back here at any time. Your settings, saves and add-ons stay as they are.", version, cur);
-    if (!ask_yes_no("Switch version", q, "Switch"))
+    up_asset_version(asset, ver, sizeof(ver));
+    if (!strcmp(asset, XL_ASSET) && !strcmp(up_active(), XL_ASSET)) {       /* back to this launcher's own */
+        snprintf(q, sizeof(q), "Go back to version %s, the one this launcher came with?", version);
+        if (!ask_yes_no("Switch version", q, "Switch"))
+            return 0;
+        set.up_play[0] = 0;
+        up_set_keep("");
+        save_up_settings();
+        snprintf(q, sizeof(q), "Done. Launch starts version %s again.", version);
+        message_screen("Switch version", q, C_GOOD);
+        return 0;
+    }
+    if (up_version_cmp(ver, XL_VERSION) <= 0) {
+        if (!up_runnable(asset)) {
+            message_screen("Switch version", "That version is not on this computer (any more).", C_WARN);
+            return 0;
+        }
+        snprintf(q, sizeof(q), "Play version %s from now on?\n\nThis launcher stays as it is, so you can come back to this "
+                 "screen and switch again at any time. Launch then starts version %s's game with your settings "
+                 "(settings it does not know yet are left out). Saves and add-ons stay as they are.", version, version);
+        if (!ask_yes_no("Switch version", q, "Play this version"))
+            return 0;
+        snprintf(set.up_play, sizeof(set.up_play), "%s", asset);
+        up_set_keep(asset);
+        save_up_settings();
+        snprintf(q, sizeof(q), "Done. Launch now starts version %s.", version);
+        message_screen("Switch version", q, C_GOOD);
+        return 0;
+    }
+    snprintf(q, sizeof(q), "Update to version %s?\n\nThe version you have now is kept on this computer, so you can switch "
+             "back here at any time. Your settings, saves and add-ons stay as they are.", version);
+    if (!ask_yes_no("Switch version", q, "Update"))
         return 0;
     background();
     nhits = 0;
@@ -2909,6 +3015,9 @@ static int switch_version(const char *asset, const char *version)
         message_screen("Switch version", msg, C_WARN);
         return 0;
     }
+    set.up_play[0] = 0;             /* the new launcher plays its own game */
+    up_set_keep("");
+    save_up_settings();
     snprintf(q, sizeof(q), "Version %s is ready. Restart the launcher now to use it?\n\n(Otherwise it starts the next "
              "time you open the launcher.)", version);
     return ask_yes_no("Switch version", q, "Restart now");
@@ -2935,7 +3044,7 @@ static int updates_screen(void)
         kind[rows] = UR_AUTO, idx[rows++] = 0;
         kind[rows] = UR_TESTS, idx[rows++] = 0;
         for (int i = 0; i < n; i++)
-            if (set.up_tests || !r[i].prerelease || !strcmp(r[i].asset, up_active()))
+            if (set.up_tests || !r[i].prerelease || use_label(r[i].asset))
                 kind[rows] = UR_REL, idx[rows++] = i;
         nl = up_local_list(locals, 24);
         {
@@ -2970,7 +3079,12 @@ static int updates_screen(void)
 
         background();
         nhits = 0;
-        snprintf(line, sizeof(line), "Updates  \xc2\xb7  this version: %s", up_version());
+        if (set.up_play[0]) {
+            up_asset_version(set.up_play, v, sizeof(v));
+            snprintf(line, sizeof(line), "Updates  \xc2\xb7  launcher %s  \xc2\xb7  playing version %s", up_version(), v);
+        } else {
+            snprintf(line, sizeof(line), "Updates  \xc2\xb7  this version: %s", up_version());
+        }
         header(line);
         for (int i = top; i < rows && i < top + visible; i++) {
             float y = 160 + (i - top) * 48;
@@ -3002,8 +3116,8 @@ static int updates_screen(void)
                 snprintf(line, sizeof(line), "%s  \xc2\xb7  %s%s", e->version, e->date, e->prerelease ? "  \xc2\xb7  test" : "");
                 if (e->prerelease)
                     lc = C_WARN;
-                if (!strcmp(e->asset, up_active()))
-                    right = strcmp(e->asset, XL_ASSET) ? "In use after restart" : "In use", rc = C_GOOD;
+                if (use_label(e->asset))
+                    right = use_label(e->asset), rc = C_GOOD;
                 else if (up_have(e->asset))
                     right = "Downloaded", rc = C_ACCENT;
                 else
@@ -3014,8 +3128,8 @@ static int updates_screen(void)
                 asset_label(locals[idx[i]], v, sizeof(v));
                 snprintf(line, sizeof(line), "%s  \xc2\xb7  kept on this computer", v);
                 lc = C_DIM;
-                if (!strcmp(locals[idx[i]], up_active()))
-                    right = strcmp(locals[idx[i]], XL_ASSET) ? "In use after restart" : "In use", rc = C_GOOD;
+                if (use_label(locals[idx[i]]))
+                    right = use_label(locals[idx[i]]), rc = C_GOOD;
                 break;
             case UR_BACK:
                 snprintf(line, sizeof(line), "Back");
@@ -3084,7 +3198,7 @@ static int updates_screen(void)
             }
             case UR_LOCAL:
                 text_wrap(920, hy, 300, 20, C_TEXT, "A copy kept on this computer: a version used here before, or a "
-                          "test build. Press to use it again.");
+                          "test build. Press to play it again.");
                 break;
             case UR_BACK:
                 text_wrap(920, hy, 300, 20, C_TEXT, "Back to the settings.");
@@ -3100,9 +3214,9 @@ static int updates_screen(void)
             else if (kind[sel] == UR_AUTO || kind[sel] == UR_TESTS)
                 ok = "Change";
             else if (kind[sel] == UR_REL)
-                ok = !strcmp(r[idx[sel]].asset, up_active()) ? NULL : up_have(r[idx[sel]].asset) ? "Use this version" : "Download";
+                ok = use_label(r[idx[sel]].asset) ? NULL : up_have(r[idx[sel]].asset) ? "Use this version" : "Download";
             else if (kind[sel] == UR_LOCAL)
-                ok = !strcmp(locals[idx[sel]], up_active()) ? NULL : "Use this version";
+                ok = use_label(locals[idx[sel]]) ? NULL : "Use this version";
             else if (kind[sel] == UR_BACK)
                 ok = "Back";
             footer(ok, "Back", NULL);
@@ -3120,10 +3234,10 @@ static int updates_screen(void)
         case A_LEFT: case A_RIGHT: case A_OK:
             if (kind[sel] == UR_AUTO) {
                 set.up_check = !set.up_check;
-                save_settings();
+                save_up_settings();
             } else if (kind[sel] == UR_TESTS) {
                 set.up_tests = !set.up_tests;
-                save_settings();
+                save_up_settings();
             } else if (act != A_OK) {
                 break;
             } else if (kind[sel] == UR_BACK) {
@@ -3136,7 +3250,7 @@ static int updates_screen(void)
                 UpRelease copy = *e;            /* the list may be refreshed meanwhile */
                 char q[400], sz[32];
 
-                if (!strcmp(copy.asset, up_active())) {
+                if (use_label(copy.asset)) {
                     message_screen("Updates", "That version is already the one in use.", C_DIM);
                     break;
                 }
@@ -3158,7 +3272,7 @@ static int updates_screen(void)
                 char asset[160];
 
                 snprintf(asset, sizeof(asset), "%s", locals[idx[sel]]);
-                if (!strcmp(asset, up_active()))
+                if (use_label(asset))
                     break;
                 if (!up_appimage()[0]) {
                     message_screen("Updates", "Versions can only be switched when the launcher was started from the "
@@ -3544,8 +3658,31 @@ static void set_game_argv(void)
     game_argv[ng_prefix + 1] = NULL;
 }
 
+/*
+ * Leaves the next step to AppRun, which runs once the launcher has quit (and
+ * its log is closed): <data>/.restart holds "restart" (start the AppImage
+ * again) or "play", the kept version's file and the game.
+ */
+static int hand_off(const char *what, const char *file, const char *game)
+{
+    char flag[LP_PATH + 16];
+    FILE *f;
+
+    snprintf(flag, sizeof(flag), "%s%c.restart", data_dir, LP_SEP);
+    if (!(f = fopen(flag, "w"))) {
+        fprintf(stderr, "xenosaga-launcher: cannot write %s\n", flag);
+        return 1;
+    }
+    fprintf(f, "%s\n%s\n%s\n", what, file ? file : "", game ? game : "");
+    fclose(f);
+    return 75;
+}
+
 static int start_game(void)
 {
+    /* an older version chosen in Updates: AppRun starts its AppImage straight into its game */
+    if (set.up_play[0] && !updates_off() && up_runnable(set.up_play))
+        return hand_off("play", up_path(set.up_play), GI.id);
     set_mods_dir();
     set_game_argv();
     game_env();
@@ -3570,6 +3707,10 @@ int main(int argc, char **argv)
         snprintf(bsdtar_cmd, sizeof(bsdtar_cmd), "%s", b && *b ? b : "bsdtar");
     }
     up_init(data_dir, getenv("XENO_CURL"), getenv("APPIMAGE"), XL_VERSION, XL_ASSET);
+    load_up_settings();
+    if (set.up_play[0] && (updates_off() || !up_runnable(set.up_play)))
+        set.up_play[0] = 0;     /* gone (or RecompLauncher, which picks the version itself) */
+    up_set_keep(set.up_play);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--")) {
             for (int k = i + 1; k < argc && ng_prefix < 64; k++)
@@ -3695,16 +3836,8 @@ int main(int argc, char **argv)
     conv = NULL;
     close_window_safely();
     SDL_Quit();
-    if (go == 2) {
-        /* AppRun starts the AppImage again when it finds this file */
-        char flag[LP_PATH + 16];
-        FILE *f;
-
-        snprintf(flag, sizeof(flag), "%s%c.restart", data_dir, LP_SEP);
-        if ((f = fopen(flag, "w")) != NULL)
-            fclose(f);
-        return 75;
-    }
+    if (go == 2)
+        return hand_off("restart", NULL, NULL);
     if (!go)
         return 0;
     return start_game();

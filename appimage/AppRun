@@ -114,10 +114,23 @@ done
 rm -f "$DATA/.restart"
 "${LD32[@]}" "$HERE/usr/bin/xenosaga-launcher" $auto "$@" -- "${LD32[@]}" 2>&1 | tee "$DATA/last-run.log"
 status="${PIPESTATUS[0]}"
-# The launcher switched to another version (Updates screen) and asked to
-# restart: start the AppImage file again, which now holds that version.
-if [ -n "$APPIMAGE" ] && [ -e "$DATA/.restart" ]; then
+# Next steps the launcher leaves here (Updates screen), after it has quit:
+#   restart          it switched the AppImage file to a newer version: start it again
+#   play <file> <ep> an older version was chosen: start that kept AppImage
+#                    straight into its game (its own, older launcher stays closed),
+#                    so this newer launcher and its Updates screen stay in front
+if [ -e "$DATA/.restart" ]; then
+    { read -r what; read -r file; read -r game; } < "$DATA/.restart"
     rm -f "$DATA/.restart"
-    exec "$APPIMAGE" "$@"
+    case "$what" in
+    restart)
+        [ -n "$APPIMAGE" ] && exec "$APPIMAGE" "$@" ;;
+    play)
+        case "$file" in
+        "$DATA/versions/"*.AppImage)
+            [ -x "$file" ] && XENO_PC_NO_LAUNCHER=1 exec "$file" "--game=$game" ;;
+        esac
+        echo "xenosaga-pc: cannot start $file" >&2 ;;
+    esac
 fi
 exit "$status"

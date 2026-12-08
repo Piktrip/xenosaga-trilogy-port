@@ -191,9 +191,13 @@ for the **Updates** screen:
   AppImage you started (same file name and place, so menu entries and Steam
   shortcuts keep working). It offers to restart the launcher right away.
 - Every **release** is listed with its notes. Press one to download it and
-  switch to it, newer or older. The version you switch away from is kept, so
-  you can switch back at any time (the four most recently used versions are
-  kept in `~/.local/share/xenosaga-pc/versions/`).
+  switch to it. A **newer** one replaces the AppImage as above. An **older**
+  one is played behind this launcher instead: the AppImage stays the newest,
+  so the Updates screen is always there, and Launch starts the older
+  version's game with your settings (its own older launcher stays closed).
+  Pick this launcher's own version to go back. The versions used here are
+  kept in `~/.local/share/xenosaga-pc/versions/` (the four most recent ones,
+  plus the one in use).
 - **Check when the launcher opens** (on by default) looks for a new version in
   the background each time; without a connection it stays quiet.
 - **Show Steam Deck test versions** also lists the test builds made for Steam
@@ -205,9 +209,8 @@ Updates screen and checks nothing: RecompLauncher installs the updates.
 Only the public release list is fetched from GitHub, with a generic
 User-Agent; nothing about you or your computer is sent. Settings, saves,
 mods and add-ons live outside the AppImage, so switching versions never
-touches them. Versions before 0.1.8 have no Updates screen: switching back
-to one of those works, but to come back you start the newer AppImage from
-`versions/` yourself (or download it again).
+touches them. The update settings and the chosen version are in
+`~/.config/xenosaga-pc/updates.ini`.
 
 ### Saves and settings
 
