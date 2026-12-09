@@ -1,6 +1,6 @@
 #!/bin/bash
 # Packs the trilogy AppImage: the launcher, xenosaga1 (Episode I), xenosaga2
-# (Episode II), one 32-bit runtime for all of them and a 64-bit ffmpeg.
+# (Episode II), xenosaga3 (Episode III), one 32-bit runtime for all of them and a 64-bit ffmpeg.
 #
 #   scripts/make_appimage.sh [--personal]
 #
@@ -11,7 +11,7 @@
 # at the end and the build fails if it finds bytes of the game's programs.
 # --personal also packs theatre.pak (for your own machines; don't publish it).
 #
-# Needs: games/ep1/build-pc/xenosaga and games/ep2/build-pc/xenosaga built
+# Needs: games/ep1, games/ep2 and games/ep3 /build-pc/xenosaga built
 # (scripts/update.sh), appimagetool (APPIMAGETOOL) and the runtime (RUNTIME).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,9 +26,10 @@ VER="$(cat VERSION)-$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 NAME="Xenosaga-Trilogy-$VER${PERSONAL:+-personal}-x86_64.AppImage"
 EP1=games/ep1/build-pc/xenosaga
 EP2=games/ep2/build-pc/xenosaga
+EP3=games/ep3/build-pc/xenosaga
 
-for b in $EP1 $EP2; do [ -x "$b" ] || { echo "missing $b: run scripts/update.sh first" >&2; exit 1; }; done
-for g in ep1 ep2; do
+for b in $EP1 $EP2 $EP3; do [ -x "$b" ] || { echo "missing $b: run scripts/update.sh first" >&2; exit 1; }; done
+for g in ep1 ep2 ep3; do
     if grep -q '__attribute__((aligned(16))) = {' games/$g/build-pc/ovl/ps2_data.c; then
         echo "games/$g was built by the old link glue (retail bytes in ps2_data.c)" >&2; exit 1
     fi
@@ -51,6 +52,7 @@ DRIVER='^(libGL|libGLX|libEGL|libGLdispatch|libOpenGL|libvulkan|libnvidia|libcud
 cp build/launcher/xenosaga-launcher "$APPDIR/usr/bin/"
 cp $EP1 "$APPDIR/usr/bin/xenosaga1"
 cp $EP2 "$APPDIR/usr/bin/xenosaga2"
+cp $EP3 "$APPDIR/usr/bin/xenosaga3"
 # --strip-debug keeps the symbol table: check_no_game_data.sh names what it finds
 strip --strip-debug "$APPDIR"/usr/bin/*
 SDL_EXTRA=(libSDL3.so.0 libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libXext.so.6 libXcursor.so.1 libXi.so.6 libXfixes.so.3
@@ -116,7 +118,7 @@ done
 cp README.md "$APPDIR/usr/share/doc/xenosaga-pc/"
 {
     echo "xenosaga-pc $VER"
-    for g in ep1 ep2; do echo "$g: $(git -C games/$g rev-parse --abbrev-ref HEAD) $(git -C games/$g rev-parse --short HEAD)"; done
+    for g in ep1 ep2 ep3; do echo "$g: $(git -C games/$g rev-parse --abbrev-ref HEAD) $(git -C games/$g rev-parse --short HEAD)"; done
 } > "$APPDIR/usr/share/doc/xenosaga-pc/VERSION.txt"
 
 # ---- AppRun, desktop entry, icon ----

@@ -1,7 +1,7 @@
 #!/bin/bash
-# One command to refresh the trilogy AppImage from your latest Episode I/II work:
+# One command to refresh the trilogy AppImage from your latest Episode I/II/III work:
 #
-#   scripts/update.sh [--no-merge] [--personal] [ep1|ep2 ...]
+#   scripts/update.sh [--no-merge] [--personal] [ep1|ep2|ep3 ...]
 #
 # For each game in games.conf (or only the ones named):
 #   1. merges the followed branch (e.g. pc-integration) into games/<ep>'s
@@ -19,7 +19,7 @@ for a in "$@"; do
     --no-merge) MERGE= ;;
     --personal) PERSONAL=--personal ;;
     ep*) ONLY+=("$a") ;;
-    *) echo "usage: scripts/update.sh [--no-merge] [--personal] [ep1|ep2 ...]" >&2; exit 2 ;;
+    *) echo "usage: scripts/update.sh [--no-merge] [--personal] [ep1|ep2|ep3 ...]" >&2; exit 2 ;;
     esac
 done
 GIT=(git -c user.name="${GIT_AUTHOR_NAME:-xenosaga-pc}" -c user.email="${GIT_AUTHOR_EMAIL:-xenosaga-pc@localhost}")

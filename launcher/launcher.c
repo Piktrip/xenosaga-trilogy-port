@@ -2,7 +2,7 @@
  * Xenosaga trilogy PC ports: the settings launcher.
  *
  * One launcher for every episode: a game picker (Episode I, Episode II,
- * Episode III "coming soon"), the disc image(s) of each game (remembered per
+ * Episode III, still an early port), the disc image(s) of each game (remembered per
  * game), and the options. For Episode I it also finds the disc image,
  * copies the few loose files the game opens by name, converts the disc's
  * movies and streams into mods/Original once (convert.c), and shows the
@@ -10,7 +10,7 @@
  * starts the game with them as environment variables. Gamepad (SDL game
  * controller), keyboard and mouse all work everywhere.
  *
- *   xenosaga-launcher [--auto] [--game=ep1|ep2] [disc.iso...] [-- game command...]
+ *   xenosaga-launcher [--auto] [--game=ep1|ep2|ep3] [disc.iso...] [-- game command...]
  *
  * --auto starts the last-played game at once with the saved settings when
  * nothing needs doing. The games are xenosaga1 / xenosaga2 next to the launcher
@@ -18,7 +18,7 @@
  * the game's path (the AppImage's own 32-bit loader).
  *
  * Saves: memory card 1 (memcard0) is shared by all episodes, like a real PS2
- * card; autosaves (autosaves/ep1, autosaves/ep2) and Mod Options defaults
+ * card; autosaves (autosaves/ep1, ep2, ep3) and Mod Options defaults
  * (ep1/mod-options.dat, ep2/...) are per game.
  *
  * Environment (all optional): XENO_PC_MODS_DIR (mods folder), XENO_PC_DATA_DIR
@@ -81,7 +81,7 @@ static const GameInfo games[3] = {
       { "Xenosaga Episode I (USA, SLUS-20469)", NULL } },
     { "Episode II", "EPISODE II", "ep2", "xenosaga2", 2, 1, { "SLUS_208.92", "SLUS_211.33" },
       { "Xenosaga Episode II disc 1 (USA, SLUS-20892)", "Xenosaga Episode II disc 2 (USA, SLUS-21133)" } },
-    { "Episode III", "EPISODE III", "ep3", "xenosaga3", 2, 0, { "SLUS_213.89", "SLUS_214.17" },
+    { "Episode III", "EPISODE III", "ep3", "xenosaga3", 2, 1, { "SLUS_213.89", "SLUS_214.17" },
       { "Xenosaga Episode III disc 1 (USA, SLUS-21389)", "Xenosaga Episode III disc 2 (USA, SLUS-21417)" } },
 };
 
@@ -1420,7 +1420,8 @@ static const char *row_help(int r)
     switch (r) {
     case R_GAME:
         return "Choose the episode. Each one keeps its own disc images and options; all of them share "
-               "memory card 1, like a real PS2, and keep their own autosaves.";
+               "memory card 1, like a real PS2, and keep their own autosaves."
+               " Episode III is an early port: the story, fields and first battles play, but expect bugs.";
     case R_RENDERER:
         return G.gl ? "OpenGL draws on the graphics card: sharp at high resolutions and fast. Recommended."
                     : "Software draws on the processor, exactly like the PS2 at its own resolution. "
@@ -1560,7 +1561,8 @@ static void update_pill(int sel)
     hit(x, y, w, h, R_UPDATE);
 }
 
-/* The game picker: one card per episode; Episode III says "Coming soon". */
+/* The game picker: one card per episode; a game that is not available says "Coming soon", Episode III
+ * (playable but young) says "Early port". */
 static void game_cards(int sel, float y)
 {
     float x = 64, w = 260, gap = 10;
@@ -1574,9 +1576,11 @@ static void game_cards(int sel, float y)
         fill(x, y, w, 64, bg);
         if (cur && !focus)
             fill(x, y + 60, w, 4, C_ACCENT);
-        text(x + 18, y + (games[i].available ? 16 : 6), 26, cur, fg, LEFT, games[i].title);
+        text(x + 18, y + (games[i].available && i != 2 ? 16 : 6), 26, cur, fg, LEFT, games[i].title);
         if (!games[i].available)
             text(x + 18, y + 36, 19, 0, C_WARN, LEFT, "Coming soon");
+        else if (i == 2)
+            text(x + 18, y + 36, 19, 0, focus ? fg : C_WARN, LEFT, "Early port  \xc2\xb7  2 discs");
         else if (games[i].discs > 1)
             text(x + w - 16, y + 22, 18, 0, focus ? fg : C_FAINT, RIGHT, "2 discs");
         hit(x, y, w, 64, 100 + i);

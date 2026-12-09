@@ -27,6 +27,22 @@
       "role": "disc",
       "formats": [{ "type": "file", "extensions": ["iso"] }],
       "check": { "ids": ["SLUS-21133"] }
+    },
+    {
+      "id": "ep3disc1",
+      "label": "Disc 1: Xenosaga Episode III (USA, SLUS-21389), disc image (.iso)",
+      "help": "Your own NTSC-U disc. No game data comes with this port.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-21389"] }
+    },
+    {
+      "id": "ep3disc2",
+      "label": "Disc 2: Xenosaga Episode III (USA, SLUS-21417), disc image (.iso)",
+      "help": "Your own NTSC-U disc. No game data comes with this port.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-21417"] }
     }
   ],
   "start": {
@@ -45,6 +61,12 @@
       "name": "Xenosaga Episode II: Jenseits von Gut und Böse",
       "args": ["--game=ep2", "{input:ep2disc1}", "{input:ep2disc2}"],
       "inputs": ["ep2disc1", "ep2disc2"]
+    },
+    {
+      "id": "ep3",
+      "name": "Xenosaga Episode III: Also sprach Zarathustra",
+      "args": ["--game=ep3", "{input:ep3disc1}", "{input:ep3disc2}"],
+      "inputs": ["ep3disc1", "ep3disc2"]
     }
   ],
   "saves": [
@@ -54,6 +76,8 @@
     "{data}/ep1/controls.txt",
     "{data}/ep2/mod-options.dat",
     "{data}/ep2/controls.txt",
+    "{data}/ep3/mod-options.dat",
+    "{data}/ep3/controls.txt",
     "{data}/config/trilogy.ini"
   ],
   "config": [
@@ -161,6 +185,45 @@
         { "label": "6x", "set": { "ep2.scale": "6" } }
       ],
       "defaults": { "ep2.scale": "0" }
+    },
+    {
+      "id": "ep3-renderer",
+      "label": "Renderer",
+      "group": "Episode III",
+      "help": "OpenGL draws on the graphics card and can draw above the PS2's resolution. Software is slower but works everywhere.",
+      "choices": [
+        { "label": "OpenGL", "set": { "ep3.renderer": "gl" } },
+        { "label": "Software", "set": { "ep3.renderer": "software" } }
+      ],
+      "defaults": { "ep3.renderer": "gl" }
+    },
+    {
+      "id": "ep3-widescreen",
+      "label": "Widescreen",
+      "group": "Episode III",
+      "help": "16:9 shows more of the scene instead of stretching it.",
+      "choices": [
+        { "label": "16:9", "set": { "ep3.widescreen": "1" } },
+        { "label": "4:3", "set": { "ep3.widescreen": "0" } }
+      ],
+      "defaults": { "ep3.widescreen": "1" }
+    },
+    {
+      "id": "ep3-scale",
+      "label": "Internal Resolution",
+      "group": "Episode III",
+      "help": "How many times the PS2's resolution OpenGL draws at. Automatic picks it from your display on the next start.",
+      "when": { "ep3.renderer": "gl" },
+      "choices": [
+        { "label": "Automatic", "set": { "ep3.scale": "0" } },
+        { "label": "1x (PS2)", "set": { "ep3.scale": "1" } },
+        { "label": "2x", "set": { "ep3.scale": "2" } },
+        { "label": "3x", "set": { "ep3.scale": "3" } },
+        { "label": "4x", "set": { "ep3.scale": "4" } },
+        { "label": "5x", "set": { "ep3.scale": "5" } },
+        { "label": "6x", "set": { "ep3.scale": "6" } }
+      ],
+      "defaults": { "ep3.scale": "0" }
     }
   ],
   "folders": {
@@ -169,7 +232,7 @@
     "mods": [{ "path": "{data}/mods" }]
   },
   "actions": [
-    { "id": "mods", "label": "Open Mods Folder", "help": "One folder per game (ep1, ep2): HD textures, upscaled movies and add-on packs.", "open": "mods" },
+    { "id": "mods", "label": "Open Mods Folder", "help": "One folder per game (ep1, ep2, ep3): HD textures, upscaled movies and add-on packs.", "open": "mods" },
     { "id": "saves", "label": "Open Memory Card", "help": "Memory card 1, shared by every episode like a real PS2 card.", "open": "saves" }
   ]
 }

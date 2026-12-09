@@ -6,13 +6,13 @@
 # this file: even the few pieces of the game program the ports need (VU
 # microcode) are read from your disc at start-up.
 #
-#   Xenosaga-Trilogy.AppImage [--game=ep1|ep2] [/path/to/disc.iso]
+#   Xenosaga-Trilogy.AppImage [--game=ep1|ep2|ep3] [/path/to/disc.iso]
 #
 # The launcher remembers the game, its disc images and the settings in
 # ~/.config/xenosaga-pc/trilogy.ini. Memory card 1 (shared by every episode),
-# autosaves (autosaves/ep1, autosaves/ep2), the files copied from the disc and
+# autosaves (autosaves/ep1, ep2, ep3), the files copied from the disc and
 # logs live in ~/.local/share/xenosaga-pc; mods in a "mods" folder next to the
-# AppImage, one folder per game (mods/ep1, mods/ep2; see their README).
+# AppImage, one folder per game (mods/ep1, mods/ep2, mods/ep3; see their README).
 
 #
 # Started by RecompLauncher (recomplauncher.json, RECOMPLAUNCHER_DATA set),
@@ -53,7 +53,7 @@ if [ -n "$APPIMAGE" ]; then
 fi
 
 # mods/ next to the AppImage (or in $DATA when that folder is read-only): the
-# launcher gives each game its own folder in it (mods/ep1, mods/ep2) and moves
+# launcher gives each game its own folder in it (mods/ep1, mods/ep2, mods/ep3) and moves
 # an Episode I layout (mods/Original, mods/Replacements) into mods/ep1.
 MODS="$DATA/mods"
 if [ -n "$APPIMAGE" ] && [ -w "$(dirname "$APPIMAGE")" ]; then
