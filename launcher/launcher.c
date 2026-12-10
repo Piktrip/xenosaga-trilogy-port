@@ -3859,10 +3859,16 @@ static int hand_off(const char *what, const char *file, const char *game)
     return 75;
 }
 
+/* An older version chosen in Updates plays instead of this one's game. */
+static int plays_older(void)
+{
+    return set.up_play[0] && !updates_off() && up_runnable(set.up_play);
+}
+
 static int start_game(void)
 {
     /* an older version chosen in Updates: AppRun starts its AppImage straight into its game */
-    if (set.up_play[0] && !updates_off() && up_runnable(set.up_play))
+    if (plays_older())
         return hand_off("play", up_path(set.up_play), GI.id);
     set_mods_dir();
     set_game_argv();
@@ -3974,7 +3980,7 @@ int main(int argc, char **argv)
                 free(files);
             }
         }
-        if (ok && prepare_lang(err, sizeof(err)) != 0) {
+        if (ok && !plays_older() && prepare_lang(err, sizeof(err)) != 0) {
             fprintf(stderr, "xenosaga-launcher: language pack: %s\n", err);
             ok = 0;
         }
@@ -4019,7 +4025,9 @@ int main(int argc, char **argv)
     for (;;) {
         go = options();
         save_settings();
-        if (!go || prepare_lang(err, sizeof(err)) == 0)
+        /* the language files only for this version's own game: a restart (another
+         * version switched to) or an older version played needs none */
+        if (go != 1 || plays_older() || prepare_lang(err, sizeof(err)) == 0)
             break;
         message_screen("Language pack", err, C_BAD);
     }
